@@ -13,6 +13,10 @@ on:
       - master
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: write
 
@@ -20,6 +24,7 @@ jobs:
   build-apk:
     name: Сборка APK (Baran Tools)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     steps:
       - name: Скачать репозиторий
@@ -31,8 +36,19 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Настроить Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Проверить встроенный Android SDK и принять лицензии
+        run: |
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "$SDK_DIR/platform-tools" >> "$GITHUB_PATH"
+          SDKMANAGER="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
+          if [ -x "$SDKMANAGER" ]; then
+            echo "Найден sdkmanager: $SDKMANAGER"
+            yes | timeout 60 "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          else
+            echo "Используется предустановленный SDK: $SDK_DIR"
+          fi
 
       - name: Настроить кэш Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -43,22 +59,31 @@ jobs:
             chmod +x ./gradlew
           fi
 
-      - name: Подготовить debug.keystore если отсутствует
+      - name: Подготовить debug.keystore
         run: |
           if [ ! -f "./debug.keystore" ]; then
-            keytool -genkeypair -v \
-              -keystore ./debug.keystore \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
+            if [ -f "./debug.keystore.base64" ]; then
+              base64 -d ./debug.keystore.base64 > ./debug.keystore
+            else
+              keytool -genkeypair -v \
+                -keystore ./debug.keystore \
+                -storepass android \
+                -alias androiddebugkey \
+                -keypass android \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+            fi
           fi
 
       - name: Собрать Debug APK
-        run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
+        run: |
+          ./gradlew :app:assembleDebug \
+            --no-daemon \
+            --stacktrace \
+            -Pandroid.builder.sdkDownload=true \
+            -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8"
 
       - name: Загрузить APK для скачивания (Artifacts)
         uses: actions/upload-artifact@v4
