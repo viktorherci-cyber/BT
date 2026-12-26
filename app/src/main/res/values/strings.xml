@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Baran Tools</string>
+    <string name="accessibility_service_label">Baran Tools — Помощник чата</string>
+    <string name="accessibility_service_description">Читает текст репортов в выбранной зоне экрана Grand Mobile, определяет открытие поля ввода чата и подставляет подтверждённые команды администратора (/ans, /sp, /slap, /spawn) без ручного ввода ID.</string>
+    <string name="notification_channel_service">Работа плавающих панелей</string>
+    <string name="notification_channel_service_desc">Показывает статус активного помощника и быстрый доступ к управлению панелями</string>
+    <string name="notification_channel_reports">Новые репорты</string>
+    <string name="notification_channel_reports_desc">Звуковое уведомление при распознавании нового обращения в чате</string>
+    <string name="service_notification_title">Baran Tools активен</string>
+    <string name="service_notification_text">Плавающие панели готовы к обработке репортов</string>
+    <string name="action_stop_service">Остановить</string>
+    <string name="action_open_app">Открыть</string>
+    <string name="fgs_special_use_subtype">Floating admin overlay utility displaying player reports and quick-action command panels over Grand Mobile with user consent.</string>
+</resources>

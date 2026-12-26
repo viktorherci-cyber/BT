@@ -1,0 +1,6 @@
+{
+  "name": "Baran Tools",
+  "description": "Помощник администратора Grand Mobile: распознавание репортов, очередь, плавающие панели и быстрые команды",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
