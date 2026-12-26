@@ -209,6 +209,8 @@ fun BaranToolsApp(viewModel: BaranViewModel) {
                                 onToggleService = viewModel::toggleOverlayService,
                                 onOpenOverlaySettings = viewModel::openOverlayPermissionSettings,
                                 onOpenAccessibilitySettings = viewModel::openAccessibilitySettings,
+                                onOpenKeyboardSettings = viewModel::openKeyboardSettings,
+                                onShowKeyboardPicker = viewModel::showKeyboardPicker,
                                 onNotificationsResult = { viewModel.refreshPermissions() },
                                 onNavigateToTestMode = { currentTab = BaranTab.TEST_MODE },
                                 onNavigateToZoneConfig = { currentTab = BaranTab.ZONE },
@@ -238,7 +240,8 @@ fun BaranToolsApp(viewModel: BaranViewModel) {
                                 onDismissWarning = viewModel::dismissOverlapWarning,
                                 onCopyCommand = viewModel::copyCommand,
                                 onUpdateSettings = viewModel::updateSettings,
-                                onClearQueue = viewModel::clearQueue
+                                onClearQueue = viewModel::clearQueue,
+                                onSelectPreset = viewModel::selectReplyPreset
                             )
                             BaranTab.ZONE -> ZoneConfigScreen(
                                 state = state,
@@ -253,6 +256,10 @@ fun BaranToolsApp(viewModel: BaranViewModel) {
                                 state = state,
                                 history = history,
                                 onUpdateSettings = viewModel::updateSettings,
+                                onSelectPreset = viewModel::selectReplyPreset,
+                                onAddPreset = viewModel::addReplyPreset,
+                                onTogglePresetSpec = viewModel::toggleReplyPresetSpec,
+                                onDeletePreset = viewModel::deleteReplyPreset,
                                 onClearHistory = viewModel::clearHistory
                             )
                         }

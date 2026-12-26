@@ -207,11 +207,7 @@ class BaranAccessibilityService : AccessibilityService() {
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, command)
         }
-        val setTextOk = editable.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-        if (setTextOk) {
-            return true
-        }
-        return editable.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+        return editable.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
     }
 
     private fun findEditableNode(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
@@ -232,9 +228,10 @@ class BaranAccessibilityService : AccessibilityService() {
         node: AccessibilityNodeInfo?,
         zonePx: Rect,
         scanFullScreen: Boolean,
+        depth: Int = 0,
         onNode: (AccessibilityNodeInfo, Boolean, Boolean) -> Unit
     ) {
-        if (node == null) return
+        if (node == null || depth > 24) return
         val bounds = Rect()
         node.getBoundsInScreen(bounds)
         val inZone = if (scanFullScreen) {
@@ -247,9 +244,9 @@ class BaranAccessibilityService : AccessibilityService() {
 
         onNode(node, inZone, isEditable)
 
-        val count = node.childCount.coerceAtMost(200)
+        val count = node.childCount.coerceAtMost(120)
         for (i in 0 until count) {
-            traverseNodes(node.getChild(i), zonePx, scanFullScreen, onNode)
+            traverseNodes(node.getChild(i), zonePx, scanFullScreen, depth + 1, onNode)
         }
     }
 

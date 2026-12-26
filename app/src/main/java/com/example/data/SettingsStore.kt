@@ -2,6 +2,8 @@ package com.example.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import org.json.JSONArray
+import org.json.JSONObject
 
 class SettingsStore(context: Context) {
 
@@ -40,9 +42,16 @@ class SettingsStore(context: Context) {
         )
         val p2Safe = DetectionZoneGeometry.clampOutsideZone(p2Raw, zone).rect
 
+        val presets = loadPresets()
+        val selectedPresetId = prefs.getString(KEY_SELECTED_PRESET_ID, presets.first().id)
+            ?.takeIf { id -> presets.any { it.id == id } }
+            ?: presets.first().id
+
         return BaranSettings(
             replyTemplate = prefs.getString(KEY_REPLY_TEMPLATE, BaranSettings.DEFAULT_REPLY_TEMPLATE)
                 ?: BaranSettings.DEFAULT_REPLY_TEMPLATE,
+            replyPresets = presets,
+            selectedPresetId = selectedPresetId,
             soundEnabled = prefs.getBoolean(KEY_SOUND, true),
             vibrationEnabled = prefs.getBoolean(KEY_VIBRATION, true),
             autoSendWhenChatActive = prefs.getBoolean(KEY_AUTO_SEND, true),
@@ -76,6 +85,8 @@ class SettingsStore(context: Context) {
     fun save(settings: BaranSettings) {
         prefs.edit()
             .putString(KEY_REPLY_TEMPLATE, settings.replyTemplate)
+            .putString(KEY_PRESETS_JSON, serializePresets(settings.replyPresets))
+            .putString(KEY_SELECTED_PRESET_ID, settings.selectedPresetId)
             .putBoolean(KEY_SOUND, settings.soundEnabled)
             .putBoolean(KEY_VIBRATION, settings.vibrationEnabled)
             .putBoolean(KEY_AUTO_SEND, settings.autoSendWhenChatActive)
@@ -104,9 +115,49 @@ class SettingsStore(context: Context) {
             .apply()
     }
 
+    private fun loadPresets(): List<ReplyPreset> {
+        val raw = prefs.getString(KEY_PRESETS_JSON, null) ?: return BaranSettings.DEFAULT_REPLY_PRESETS
+        return runCatching {
+            val arr = JSONArray(raw)
+            val result = mutableListOf<ReplyPreset>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.getJSONObject(i)
+                val title = obj.optString("title").trim()
+                val text = obj.optString("text").trim()
+                val id = obj.optString("id").trim()
+                if (id.isNotEmpty() && title.isNotEmpty() && text.isNotEmpty()) {
+                    result += ReplyPreset(
+                        id = id,
+                        title = title,
+                        text = text,
+                        enterSpec = obj.optBoolean("enterSpec", true)
+                    )
+                }
+            }
+            result.ifEmpty { BaranSettings.DEFAULT_REPLY_PRESETS }
+        }.getOrDefault(BaranSettings.DEFAULT_REPLY_PRESETS)
+    }
+
+    private fun serializePresets(presets: List<ReplyPreset>): String {
+        val arr = JSONArray()
+        presets.forEach { preset ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", preset.id)
+                    put("title", preset.title)
+                    put("text", preset.text)
+                    put("enterSpec", preset.enterSpec)
+                }
+            )
+        }
+        return arr.toString()
+    }
+
     companion object {
         private const val PREFS_NAME = "baran_tools_prefs"
         private const val KEY_REPLY_TEMPLATE = "reply_template"
+        private const val KEY_PRESETS_JSON = "reply_presets_json"
+        private const val KEY_SELECTED_PRESET_ID = "selected_preset_id"
         private const val KEY_SOUND = "sound_enabled"
         private const val KEY_VIBRATION = "vibration_enabled"
         private const val KEY_AUTO_SEND = "auto_send"

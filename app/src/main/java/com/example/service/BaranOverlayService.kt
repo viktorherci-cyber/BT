@@ -22,6 +22,7 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
@@ -44,9 +45,10 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 /**
- * Foreground service hosting independent WindowManager floating panels over any app
+ * Foreground service hosting Cyber Indigo floating panels over any app
  * (Grand Mobile, Google, Chrome, Telegram, etc.):
- * - Panel 1 ("BARAN TOOLS"): new/active report, draggable, collapsible, resizable, quick Zone button.
+ * - Panel 1 ("BARAN TOOLS"): custom reply preset chips with enterSpec indicator,
+ *   draggable, collapsible, resizable, quick Zone button.
  * - Panel 2 ("БЫСТРЫЕ ДЕЙСТВИЯ"): independent simultaneous window with SLAP & SPAWN.
  * - Optional translucent frame marking the selected report detection zone.
  * - Full-screen interactive Zone Selector overlay with corner resize handles.
@@ -152,6 +154,9 @@ class BaranOverlayService : Service() {
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(getString(R.string.service_notification_title))
             .setContentText(getString(R.string.service_notification_text))
+            .setPriority(NotificationCompat.PRIORITY_MIN)
+            .setSilent(true)
+            .setShowWhen(false)
             .setOngoing(true)
             .setContentIntent(openPending)
             .addAction(0, "Выбрать зону", zonePending)
@@ -285,17 +290,16 @@ class BaranOverlayService : Service() {
             val frame = FrameLayout(this).apply {
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
-                    cornerRadius = dp(10).toFloat()
-                    setColor(Color.parseColor("#1838BDF8"))
-                    setStroke(dp(2), Color.parseColor("#AA38BDF8"), dp(8).toFloat(), dp(5).toFloat())
+                    cornerRadius = dp(6).toFloat()
+                    setColor(Color.parseColor("#0622D3EE"))
+                    setStroke(dp(1), Color.parseColor("#4D22D3EE"), dp(6).toFloat(), dp(6).toFloat())
                 }
                 val label = TextView(this@BaranOverlayService).apply {
-                    text = "ЗОНА РЕПОРТОВ"
-                    setTextColor(Color.parseColor("#E0F2FE"))
-                    textSize = 10f
-                    typeface = Typeface.DEFAULT_BOLD
-                    setBackgroundColor(Color.parseColor("#990F2B3B"))
-                    setPadding(dp(8), dp(3), dp(8), dp(3))
+                    text = "зона"
+                    setTextColor(Color.parseColor("#88E0F2FE"))
+                    textSize = 8f
+                    setBackgroundColor(Color.parseColor("#441C2340"))
+                    setPadding(dp(5), dp(1), dp(5), dp(1))
                 }
                 addView(
                     label,
@@ -321,9 +325,11 @@ class BaranOverlayService : Service() {
         val p1 = state.settings.panel1Placement
         val report = state.primaryReport
         val pendingCount = state.pendingQueue.size
+        val presetsHash = state.settings.replyPresets.joinToString(",") { "${it.id}:${it.enterSpec}:${it.title}" }
         val key = listOf(
             report?.queueId,
             report?.status?.name,
+            report?.enterSpec,
             report?.text,
             pendingCount,
             p1.collapsed,
@@ -331,7 +337,9 @@ class BaranOverlayService : Service() {
             p1.x,
             p1.y,
             state.settings.scanAllApps,
-            state.settings.scanFullScreen
+            state.settings.scanFullScreen,
+            state.settings.selectedPresetId,
+            presetsHash
         ).joinToString("|")
 
         if (panel1View != null && key == lastPanel1Key) return
@@ -343,11 +351,11 @@ class BaranOverlayService : Service() {
             WindowManager.LayoutParams.WRAP_CONTENT
         } else {
             val baseDp = when (p1.size) {
-                PanelSize.SMALL -> 236
-                PanelSize.MEDIUM -> 276
-                PanelSize.LARGE -> 318
+                PanelSize.SMALL -> 244
+                PanelSize.MEDIUM -> 284
+                PanelSize.LARGE -> 324
             }
-            dp(baseDp).coerceAtMost((sw * 0.86f).toInt())
+            dp(baseDp).coerceAtMost((sw * 0.88f).toInt())
         }
 
         val params = panel1Params ?: WindowManager.LayoutParams(
@@ -362,7 +370,7 @@ class BaranOverlayService : Service() {
 
         params.width = widthPx
         val estW = if (p1.collapsed) dp(164) else widthPx
-        val estH = if (p1.collapsed) dp(52) else dp(220)
+        val estH = if (p1.collapsed) dp(52) else dp(248)
         val clamped = if (state.settings.scanFullScreen) {
             Triple(
                 (p1.x * sw).toInt().coerceIn(0, (sw - estW).coerceAtLeast(0)),
@@ -436,7 +444,7 @@ class BaranOverlayService : Service() {
         val collapsed = state.settings.panel1Placement.collapsed
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = roundedBg("#EE151A22", if (report != null) "#FFF59E0B" else "#FF3F4C60", strokeDp = 2, radiusDp = 16)
+            background = roundedBg("#F013182B", if (report != null) "#FF8B5CF6" else "#FF313D66", strokeDp = 2, radiusDp = 16)
             setPadding(dp(12), dp(10), dp(12), dp(10))
         }
 
@@ -445,59 +453,57 @@ class BaranOverlayService : Service() {
             gravity = Gravity.CENTER_VERTICAL
         }
 
-        val title = TextView(this).apply {
+        header.addView(TextView(this).apply {
             text = if (pendingCount > 0 && collapsed) "BARAN ($pendingCount)" else "BARAN TOOLS"
-            setTextColor(Color.parseColor("#FFFBBF24"))
+            setTextColor(Color.parseColor("#FFA78BFA"))
             textSize = 12f
             typeface = Typeface.DEFAULT_BOLD
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        header.addView(title)
+        })
 
         if (!collapsed) {
-            val zoneBtn = TextView(this).apply {
+            header.addView(TextView(this).apply {
                 text = " ЗОНА "
-                setTextColor(Color.parseColor("#FF38BDF8"))
+                setTextColor(Color.parseColor("#FF22D3EE"))
                 textSize = 10f
                 typeface = Typeface.DEFAULT_BOLD
-                background = roundedBg("#FF0F2B3B", "#FF38BDF8", 1, 6)
+                background = roundedBg("#FF0B2D3D", "#FF22D3EE", 1, 6)
                 setPadding(dp(7), dp(6), dp(7), dp(6))
-                val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-                lp.marginEnd = dp(5)
-                layoutParams = lp
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = dp(5) }
                 setOnClickListener { engine.setZoneSelectorActive(true) }
-            }
-            header.addView(zoneBtn)
+            })
 
-            val sizeBtn = TextView(this).apply {
+            header.addView(TextView(this).apply {
                 text = when (state.settings.panel1Placement.size) {
                     PanelSize.SMALL -> " S "
                     PanelSize.MEDIUM -> " M "
                     PanelSize.LARGE -> " L "
                 }
-                setTextColor(Color.parseColor("#FFB4C0D0"))
+                setTextColor(Color.parseColor("#FFBCC6E0"))
                 textSize = 11f
                 typeface = Typeface.MONOSPACE
-                background = roundedBg("#FF1D2430", "#FF3F4C60", 1, 6)
+                background = roundedBg("#FF1C2340", "#FF46568E", 1, 6)
                 setPadding(dp(8), dp(6), dp(8), dp(6))
                 setOnClickListener { engine.cyclePanel1Size() }
-            }
-            header.addView(sizeBtn)
+            })
         }
 
-        val collapseBtn = TextView(this).apply {
+        header.addView(TextView(this).apply {
             text = if (collapsed) " + " else " − "
-            setTextColor(Color.parseColor("#FFF3F6FA"))
+            setTextColor(Color.parseColor("#FFF4F7FF"))
             textSize = 14f
             typeface = Typeface.DEFAULT_BOLD
-            background = roundedBg("#FF1D2430", "#FF3F4C60", 1, 6)
+            background = roundedBg("#FF1C2340", "#FF46568E", 1, 6)
             setPadding(dp(10), dp(4), dp(10), dp(4))
-            val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-            lp.marginStart = dp(5)
-            layoutParams = lp
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { marginStart = dp(5) }
             setOnClickListener { engine.togglePanel1Collapsed() }
-        }
-        header.addView(collapseBtn)
+        })
         root.addView(header)
 
         if (collapsed) return root
@@ -508,48 +514,42 @@ class BaranOverlayService : Service() {
             else -> "ТОЛЬКО ИГРА"
         }
 
-        val badgeRow = TextView(this).apply {
-            val qInfo = if (pendingCount > 1) "  •  +$pendingCount в очереди" else ""
+        root.addView(TextView(this).apply {
+            val qInfo = if (pendingCount > 1) "  •  +$pendingCount" else ""
             text = if (report != null) "${report.status.labelRu.uppercase()}$qInfo" else "ОЖИДАНИЕ ($scopeText)"
             setTextColor(
                 when (report?.status) {
-                    ReportStatus.PENDING -> Color.parseColor("#FFFBBF24")
-                    ReportStatus.SP_READY_CONFIRM -> Color.parseColor("#FF38BDF8")
-                    ReportStatus.SP_SENT_QUICK_ACTIONS -> Color.parseColor("#FF10B981")
-                    else -> Color.parseColor("#FF7D8B9F")
+                    ReportStatus.PENDING -> Color.parseColor("#FFA78BFA")
+                    ReportStatus.SP_READY_CONFIRM -> Color.parseColor("#FF22D3EE")
+                    ReportStatus.SP_SENT_QUICK_ACTIONS -> Color.parseColor("#FF14E0A3")
+                    else -> Color.parseColor("#FF7F8DB2")
                 }
             )
             textSize = 10f
             typeface = Typeface.DEFAULT_BOLD
             setPadding(0, dp(6), 0, dp(4))
-        }
-        root.addView(badgeRow)
+        })
 
         if (report == null) {
-            val emptyText = TextView(this).apply {
-                text = if (state.settings.scanAllApps) {
-                    "Ловим Nick[ID]: текст везде (в т.ч. Google, Chrome, Grand Mobile)"
-                } else {
-                    "Отслеживаем выбранную зону Grand Mobile"
-                }
-                setTextColor(Color.parseColor("#FFB4C0D0"))
+            root.addView(TextView(this).apply {
+                text = "Ловим Nick[ID]: текст везде (Google, Chrome, Grand Mobile)"
+                setTextColor(Color.parseColor("#FFBCC6E0"))
                 textSize = 12f
                 setPadding(0, dp(4), 0, dp(4))
-            }
-            root.addView(emptyText)
+            })
             return root
         }
 
         root.addView(TextView(this).apply {
             text = "Игрок: ${report.nick}"
-            setTextColor(Color.parseColor("#FFF3F6FA"))
+            setTextColor(Color.parseColor("#FFF4F7FF"))
             textSize = 13f
             typeface = Typeface.DEFAULT_BOLD
         })
 
         root.addView(TextView(this).apply {
             text = "ID: ${report.playerId}"
-            setTextColor(Color.parseColor("#FFF59E0B"))
+            setTextColor(Color.parseColor("#FF22D3EE"))
             textSize = 13f
             typeface = Typeface.MONOSPACE
             setPadding(0, dp(1), 0, dp(4))
@@ -557,11 +557,50 @@ class BaranOverlayService : Service() {
 
         root.addView(TextView(this).apply {
             text = report.text
-            setTextColor(Color.parseColor("#FFD1DBE8"))
+            setTextColor(Color.parseColor("#FFE4ECFF"))
             textSize = 12f
-            background = roundedBg("#FF0E1117", "#FF2E3848", 1, 8)
+            background = roundedBg("#FF0B0E1A", "#FF313D66", 1, 8)
             setPadding(dp(8), dp(6), dp(8), dp(6))
         })
+
+        // Preset selector strip when report is PENDING
+        if (report.status == ReportStatus.PENDING) {
+            val activePreset = state.settings.activePreset
+            val scroll = HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+                setPadding(0, dp(6), 0, 0)
+            }
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            state.settings.replyPresets.forEach { preset ->
+                val isSelected = preset.id == activePreset.id
+                val badge = if (preset.enterSpec) " • SP" else ""
+                row.addView(TextView(this).apply {
+                    text = "${preset.title}$badge"
+                    textSize = 10f
+                    typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(
+                        when {
+                            isSelected -> Color.parseColor("#FFFFFFFF")
+                            else -> Color.parseColor("#FFBCC6E0")
+                        }
+                    )
+                    background = roundedBg(
+                        fillHex = if (isSelected) "#FF8B5CF6" else "#FF1C2340",
+                        strokeHex = if (preset.enterSpec) "#FF14E0A3" else "#FF46568E",
+                        strokeDp = 1,
+                        radiusDp = 8
+                    )
+                    setPadding(dp(8), dp(5), dp(8), dp(5))
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { marginEnd = dp(5) }
+                    setOnClickListener { engine.selectReplyPreset(preset.id) }
+                })
+            }
+            scroll.addView(row)
+            root.addView(scroll)
+        }
 
         val btnRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -570,32 +609,35 @@ class BaranOverlayService : Service() {
 
         when (report.status) {
             ReportStatus.PENDING -> {
-                btnRow.addView(createOverlayButton("ПРИНЯТЬ", "#FF10B981", "#FF061A12") {
-                    engine.acceptReport(report.queueId)
+                val activePreset = state.settings.activePreset
+                val acceptLabel = if (activePreset.enterSpec) "ПРИНЯТЬ + SP" else "ОТВЕТИТЬ"
+                btnRow.addView(createOverlayButton(acceptLabel, "#FF14E0A3", "#FF05201A") {
+                    engine.acceptReport(report.queueId, activePreset.id)
                 }, weightedLp(marginEndDp = 6))
-                btnRow.addView(createOverlayButton("ПРОПУСТИТЬ", "#FF3B1517", "#FFEF4444") {
+                btnRow.addView(createOverlayButton("ПРОПУСК", "#FF3B1424", "#FFF43F5E") {
                     engine.skipReport(report.queueId)
                 }, weightedLp())
             }
             ReportStatus.ACCEPTED_WAITING_ANS -> {
-                btnRow.addView(createOverlayButton("ОТПРАВИТЬ /ANS", "#FFF59E0B", "#FF181103") {
+                val ansLabel = if (report.enterSpec) "ОТПР. /ANS → SP" else "ОТПР. /ANS"
+                btnRow.addView(createOverlayButton(ansLabel, "#FF8B5CF6", "#FFFFFFFF") {
                     engine.confirmAnsSent()
                 }, weightedLp(marginEndDp = 6))
-                btnRow.addView(createOverlayButton("ПРОПУСК", "#FF3B1517", "#FFEF4444") {
+                btnRow.addView(createOverlayButton("ПРОПУСК", "#FF3B1424", "#FFF43F5E") {
                     engine.skipReport(report.queueId)
                 }, weightedLp())
             }
             ReportStatus.ANS_SENT_WAITING_CHAT_REOPEN,
             ReportStatus.SP_READY_CONFIRM -> {
-                btnRow.addView(createOverlayButton("ПОДГОТОВИТЬ /SP", "#FF38BDF8", "#FF061822") {
+                btnRow.addView(createOverlayButton("ПОДГОТОВИТЬ /SP", "#FF22D3EE", "#FF061B24") {
                     engine.prepareAndConfirmSp()
                 }, weightedLp(marginEndDp = 6))
-                btnRow.addView(createOverlayButton("ЗАВЕРШИТЬ", "#FF1D2430", "#FFF3F6FA") {
+                btnRow.addView(createOverlayButton("ЗАВЕРШИТЬ", "#FF1C2340", "#FFF4F7FF") {
                     engine.completeActiveReport(report.queueId)
                 }, weightedLp())
             }
             ReportStatus.SP_SENT_QUICK_ACTIONS -> {
-                btnRow.addView(createOverlayButton("ЗАВЕРШИТЬ #${report.playerId}", "#FF1D2430", "#FF10B981") {
+                btnRow.addView(createOverlayButton("ЗАВЕРШИТЬ #${report.playerId}", "#FF1C2340", "#FF14E0A3") {
                     engine.completeActiveReport(report.queueId)
                 }, weightedLp())
             }
@@ -631,36 +673,36 @@ class BaranOverlayService : Service() {
 
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = roundedBg("#EE151A22", "#FF38BDF8", strokeDp = 2, radiusDp = 16)
+            background = roundedBg("#F013182B", "#FF22D3EE", strokeDp = 2, radiusDp = 16)
             setPadding(dp(12), dp(10), dp(12), dp(10))
         }
 
         container.addView(TextView(this).apply {
             text = "БЫСТРЫЕ ДЕЙСТВИЯ"
-            setTextColor(Color.parseColor("#FF38BDF8"))
+            setTextColor(Color.parseColor("#FF22D3EE"))
             textSize = 11f
             typeface = Typeface.DEFAULT_BOLD
         })
         container.addView(TextView(this).apply {
             text = target.nick
-            setTextColor(Color.parseColor("#FFF3F6FA"))
+            setTextColor(Color.parseColor("#FFF4F7FF"))
             textSize = 12f
             typeface = Typeface.DEFAULT_BOLD
             setPadding(0, dp(4), 0, 0)
         })
         container.addView(TextView(this).apply {
             text = "ID: ${target.playerId}"
-            setTextColor(Color.parseColor("#FFF59E0B"))
+            setTextColor(Color.parseColor("#FFA78BFA"))
             textSize = 12f
             typeface = Typeface.MONOSPACE
             setPadding(0, dp(1), 0, dp(8))
         })
-        container.addView(createOverlayButton("SLAP  /${target.playerId}", "#FFEF4444", "#FFFFFFFF") {
+        container.addView(createOverlayButton("SLAP  /${target.playerId}", "#FFF43F5E", "#FFFFFFFF") {
             engine.triggerSlap()
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(44)).apply {
             bottomMargin = dp(6)
         })
-        container.addView(createOverlayButton("SPAWN  /${target.playerId}", "#FF38BDF8", "#FF061822") {
+        container.addView(createOverlayButton("SPAWN  /${target.playerId}", "#FF14E0A3", "#FF05201A") {
             engine.triggerSpawn()
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(44)))
 

@@ -1,5 +1,10 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -76,13 +81,28 @@ fun StatusPill(
     label: String,
     activeColor: Color,
     containerColor: Color,
+    pulse: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    val dotScale = if (pulse) {
+        val infiniteTransition = rememberInfiniteTransition(label = "status_pulse")
+        val anim = infiniteTransition.animateFloat(
+            initialValue = 0.72f,
+            targetValue = 1.25f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(900),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "dot_scale"
+        )
+        anim.value
+    } else 1f
+
     Surface(
         modifier = modifier,
         shape = CircleShape,
         color = containerColor,
-        border = BorderStroke(1.dp, activeColor.copy(alpha = 0.4f))
+        border = BorderStroke(1.dp, activeColor.copy(alpha = 0.45f))
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -91,7 +111,7 @@ fun StatusPill(
         ) {
             Box(
                 modifier = Modifier
-                    .size(7.dp)
+                    .size((7f * dotScale).dp)
                     .clip(CircleShape)
                     .background(activeColor)
             )

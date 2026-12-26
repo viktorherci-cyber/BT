@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -114,6 +115,7 @@ fun TestModeScreen(
     onCopyCommand: (String) -> Unit,
     onUpdateSettings: ((BaranSettings) -> BaranSettings) -> Unit,
     onClearQueue: () -> Unit,
+    onSelectPreset: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var inputText by remember { mutableStateOf("Viktor_Baran[38]: помогите, меня убивают") }
@@ -178,6 +180,41 @@ fun TestModeScreen(
                         }
                         SampleChip("С префиксом [12:40]") {
                             inputText = "[12:40:12] [РЕПОРТ] Viktor_Baran[38]: помогите, меня убивают"
+                        }
+                    }
+
+                    // Active reply preset selector showing enterSpec status
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        state.settings.replyPresets.forEach { preset ->
+                            val selected = preset.id == state.settings.selectedPresetId
+                            FilterChip(
+                                selected = selected,
+                                onClick = { onSelectPreset(preset.id) },
+                                label = {
+                                    Text(
+                                        text = "${preset.title} ${if (preset.enterSpec) "• /sp" else "• без /sp"}",
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = ObsidianSurfaceHigh,
+                                    selectedContainerColor = AmberContainer,
+                                    labelColor = InkSecondary,
+                                    selectedLabelColor = if (preset.enterSpec) SignalEmerald else AmberBright
+                                ),
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = selected,
+                                    borderColor = ObsidianBorder,
+                                    selectedBorderColor = if (preset.enterSpec) SignalEmerald else AmberPrimary
+                                )
+                            )
                         }
                     }
 
@@ -413,7 +450,9 @@ fun TestModeScreen(
                             tonalElevation = 8.dp
                         ) {
                             Column(
-                                modifier = Modifier.padding(8.dp),
+                                modifier = Modifier
+                                    .animateContentSize()
+                                    .padding(8.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Row(
@@ -484,8 +523,9 @@ fun TestModeScreen(
                                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                             when (activeReport.status) {
                                                 ReportStatus.PENDING -> {
+                                                    val p = state.settings.activePreset
                                                     MiniPanelButton(
-                                                        text = "ПРИНЯТЬ",
+                                                        text = if (p.enterSpec) "ПРИНЯТЬ + SP" else "ОТВЕТИТЬ",
                                                         bg = SignalEmerald,
                                                         fg = ObsidianBg,
                                                         onClick = { onAccept(activeReport.queueId) },
@@ -505,7 +545,7 @@ fun TestModeScreen(
                                                 }
                                                 ReportStatus.ACCEPTED_WAITING_ANS -> {
                                                     MiniPanelButton(
-                                                        text = "ОТПРАВИТЬ /ANS",
+                                                        text = if (activeReport.enterSpec) "ОТПР. /ANS → SP" else "ОТПР. /ANS",
                                                         bg = AmberPrimary,
                                                         fg = OnAmber,
                                                         onClick = onConfirmAns,

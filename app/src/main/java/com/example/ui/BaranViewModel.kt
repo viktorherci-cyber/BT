@@ -1,14 +1,18 @@
 package com.example.ui
 
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.Manifest
 import android.app.Application
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.text.TextUtils
+import android.view.accessibility.AccessibilityManager
+import android.view.inputmethod.InputMethodManager
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -20,6 +24,7 @@ import com.example.data.PanelPlacement
 import com.example.data.ReportHistoryEntity
 import com.example.data.SessionUiState
 import com.example.service.BaranAccessibilityService
+import com.example.service.BaranInputMethodService
 import com.example.service.BaranOverlayService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -31,7 +36,9 @@ import kotlinx.coroutines.launch
 data class PermissionStatus(
     val canDrawOverlays: Boolean = false,
     val accessibilityEnabled: Boolean = false,
-    val notificationsGranted: Boolean = true
+    val notificationsGranted: Boolean = true,
+    val customKeyboardEnabled: Boolean = false,
+    val customKeyboardSelected: Boolean = false
 )
 
 class BaranViewModel(application: Application) : AndroidViewModel(application) {
@@ -46,43 +53,120 @@ class BaranViewModel(application: Application) : AndroidViewModel(application) {
         .observeHistory()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    private val _permissions = MutableStateFlow(readPermissions())
+    private val _permissions = MutableStateFlow(PermissionStatus())
     val permissions: StateFlow<PermissionStatus> = _permissions.asStateFlow()
 
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
 
+    init {
+        runCatching { refreshPermissions() }
+    }
+
     fun refreshPermissions() {
-        _permissions.value = readPermissions()
+        val status = runCatching { readPermissions() }.getOrDefault(PermissionStatus())
+        _permissions.value = status
         engine.setAccessibilityConnected(
-            BaranAccessibilityService.instance != null || _permissions.value.accessibilityEnabled
+            BaranAccessibilityService.instance != null || status.accessibilityEnabled
+        )
+        engine.setCustomKeyboardConnected(
+            BaranInputMethodService.instance != null || status.customKeyboardSelected
         )
     }
 
     private fun readPermissions(): PermissionStatus {
         val ctx = getApplication<Application>()
-        val overlay = Settings.canDrawOverlays(ctx)
+        val overlay = runCatching { Settings.canDrawOverlays(ctx) }.getOrDefault(false)
         val notif = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            ContextCompat.checkSelfPermission(
-                ctx,
-                Manifest.permission.POST_NOTIFICATIONS
-            ) == PackageManager.PERMISSION_GRANTED
+            runCatching {
+                ContextCompat.checkSelfPermission(
+                    ctx,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED
+            }.getOrDefault(true)
         } else true
-        val access = isAccessibilityServiceEnabled()
+        val access = runCatching { isAccessibilityServiceEnabled() }.getOrDefault(false)
+        val imeStatus = runCatching { readCustomKeyboardStatus() }.getOrDefault(false to false)
         return PermissionStatus(
             canDrawOverlays = overlay,
             accessibilityEnabled = access,
-            notificationsGranted = notif
+            notificationsGranted = notif,
+            customKeyboardEnabled = imeStatus.first,
+            customKeyboardSelected = imeStatus.second
         )
     }
 
-    private fun isAccessibilityServiceEnabled(): Boolean {
+    private fun readCustomKeyboardStatus(): Pair<Boolean, Boolean> {
         val ctx = getApplication<Application>()
-        val expected = ComponentName(ctx, BaranAccessibilityService::class.java).flattenToString()
-        val enabled = Settings.Secure.getString(
-            ctx.contentResolver,
-            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-        ) ?: return false
+        val serviceName = BaranInputMethodService::class.java.name
+        val targetId = ComponentName(ctx, BaranInputMethodService::class.java).flattenToShortString()
+        val imm = ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+
+        val enabled = runCatching {
+            imm?.enabledInputMethodList.orEmpty().any { info ->
+                info.component.className == serviceName && info.packageName == ctx.packageName ||
+                    info.id.equals(targetId, ignoreCase = true) ||
+                    info.id.contains(serviceName, ignoreCase = true)
+            }
+        }.getOrDefault(false) || BaranInputMethodService.instance != null
+
+        val defaultIme = runCatching {
+            Settings.Secure.getString(
+                ctx.contentResolver,
+                Settings.Secure.DEFAULT_INPUT_METHOD
+            ).orEmpty()
+        }.getOrDefault("")
+
+        val selected = defaultIme.equals(targetId, ignoreCase = true) ||
+            defaultIme.contains(serviceName, ignoreCase = true) ||
+            BaranInputMethodService.instance != null
+        return enabled to selected
+    }
+
+    fun openKeyboardSettings() {
+        val ctx = getApplication<Application>()
+        runCatching {
+            val intent = Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            ctx.startActivity(intent)
+        }.onFailure {
+            showMessage("Не удалось открыть настройки клавиатуры")
+        }
+    }
+
+    fun showKeyboardPicker() {
+        val ctx = getApplication<Application>()
+        runCatching {
+            val imm = ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.showInputMethodPicker()
+        }.onFailure {
+            showMessage("Не удалось открыть выбор клавиатуры")
+        }
+    }
+
+    private fun isAccessibilityServiceEnabled(): Boolean {
+        if (BaranAccessibilityService.instance != null) return true
+        val ctx = getApplication<Application>()
+        val expectedComponent = ComponentName(ctx, BaranAccessibilityService::class.java)
+        val enabledByManager = runCatching {
+            val am = ctx.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
+            am?.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+                .orEmpty()
+                .any { info ->
+                    val si = info.resolveInfo?.serviceInfo
+                    si != null && si.packageName == expectedComponent.packageName &&
+                        si.name == expectedComponent.className
+                }
+        }.getOrDefault(false)
+        if (enabledByManager) return true
+
+        val expected = expectedComponent.flattenToString()
+        val enabled = runCatching {
+            Settings.Secure.getString(
+                ctx.contentResolver,
+                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+            )
+        }.getOrNull() ?: return false
         val splitter = TextUtils.SimpleStringSplitter(':')
         splitter.setString(enabled)
         while (splitter.hasNext()) {
@@ -96,18 +180,26 @@ class BaranViewModel(application: Application) : AndroidViewModel(application) {
 
     fun openOverlayPermissionSettings() {
         val ctx = getApplication<Application>()
-        val intent = Intent(
-            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-            Uri.parse("package:${ctx.packageName}")
-        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        ctx.startActivity(intent)
+        runCatching {
+            val intent = Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:${ctx.packageName}")
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            ctx.startActivity(intent)
+        }.onFailure {
+            showMessage("Не удалось открыть настройки наложения окон")
+        }
     }
 
     fun openAccessibilitySettings() {
         val ctx = getApplication<Application>()
-        val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        ctx.startActivity(intent)
+        runCatching {
+            val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            ctx.startActivity(intent)
+        }.onFailure {
+            showMessage("Не удалось открыть специальные возможности")
+        }
     }
 
     fun toggleOverlayService() {
@@ -155,8 +247,30 @@ class BaranViewModel(application: Application) : AndroidViewModel(application) {
         showMessage("В очередь добавлены 3 репорта (ID: 38, 125, 7)")
     }
 
-    fun acceptReport(queueId: String? = null) {
-        engine.acceptReport(queueId)
+    fun acceptReport(queueId: String? = null, presetId: String? = null) {
+        engine.acceptReport(queueId, presetId)
+    }
+
+    fun selectReplyPreset(presetId: String) {
+        engine.selectReplyPreset(presetId)
+    }
+
+    fun addReplyPreset(title: String, text: String, enterSpec: Boolean) {
+        val created = engine.addReplyPreset(title, text, enterSpec)
+        if (created != null) {
+            val specLabel = if (enterSpec) "со входом в спек" else "без спека"
+            showMessage("Ответ добавлен: «${created.title}» ($specLabel)")
+        } else {
+            showMessage("Заполните название и текст ответа")
+        }
+    }
+
+    fun toggleReplyPresetSpec(presetId: String, enterSpec: Boolean) {
+        engine.updateReplyPresetSpec(presetId, enterSpec)
+    }
+
+    fun deleteReplyPreset(presetId: String) {
+        engine.deleteReplyPreset(presetId)
     }
 
     fun skipReport(queueId: String? = null) {

@@ -36,6 +36,13 @@ enum class CommandDeliveryState(val labelRu: String) {
     INFO("Инфо")
 }
 
+data class ReplyPreset(
+    val id: String = UUID.randomUUID().toString(),
+    val title: String,
+    val text: String,
+    val enterSpec: Boolean = true
+)
+
 data class ReportItem(
     val queueId: String = UUID.randomUUID().toString(),
     val nick: String,
@@ -45,7 +52,9 @@ data class ReportItem(
     val signature: String,
     val status: ReportStatus = ReportStatus.PENDING,
     val timestampMs: Long = System.currentTimeMillis(),
-    val lastCommand: String? = null
+    val lastCommand: String? = null,
+    val enterSpec: Boolean = true,
+    val selectedReplyText: String? = null
 )
 
 data class NormalizedRect(
@@ -104,6 +113,8 @@ data class ParseOutcome(
 
 data class BaranSettings(
     val replyTemplate: String = DEFAULT_REPLY_TEMPLATE,
+    val replyPresets: List<ReplyPreset> = DEFAULT_REPLY_PRESETS,
+    val selectedPresetId: String = DEFAULT_PRESET_WORK_ID,
     val soundEnabled: Boolean = true,
     val vibrationEnabled: Boolean = true,
     val autoSendWhenChatActive: Boolean = true,
@@ -117,6 +128,16 @@ data class BaranSettings(
     val panel1Placement: PanelPlacement = DEFAULT_PANEL_1,
     val panel2Placement: PanelPlacement = DEFAULT_PANEL_2
 ) {
+    val activePreset: ReplyPreset
+        get() = replyPresets.firstOrNull { it.id == selectedPresetId }
+            ?: replyPresets.firstOrNull()
+            ?: ReplyPreset(
+                id = DEFAULT_PRESET_WORK_ID,
+                title = "Работаем",
+                text = replyTemplate.ifBlank { DEFAULT_REPLY_TEMPLATE },
+                enterSpec = true
+            )
+
     val allowedPackages: Set<String>
         get() = targetPackageFilter
             .split(",", ";", "\n")
@@ -125,8 +146,31 @@ data class BaranSettings(
             .toSet()
 
     companion object {
+        const val DEFAULT_PRESET_WORK_ID = "preset_work_spec"
+        const val DEFAULT_PRESET_HELP_ID = "preset_help_nospec"
+        const val DEFAULT_PRESET_FORUM_ID = "preset_forum_nospec"
         const val DEFAULT_REPLY_TEMPLATE = "Доброго времени, администрация работает по вашему обращению."
         const val DEFAULT_TARGET_PACKAGES = "com.grand.mobile, com.grandmobile, com.grand.rp"
+        val DEFAULT_REPLY_PRESETS = listOf(
+            ReplyPreset(
+                id = DEFAULT_PRESET_WORK_ID,
+                title = "Работаем + спек",
+                text = "Доброго времени, администрация работает по вашему обращению.",
+                enterSpec = true
+            ),
+            ReplyPreset(
+                id = DEFAULT_PRESET_HELP_ID,
+                title = "Слежу сейчас",
+                text = "Иду на помощь, начинаю слежку за ситуацией.",
+                enterSpec = true
+            ),
+            ReplyPreset(
+                id = DEFAULT_PRESET_FORUM_ID,
+                title = "На форум (без спека)",
+                text = "Обратитесь на форум с доказательствами нарушения. Приятной игры!",
+                enterSpec = false
+            )
+        )
         val DEFAULT_DETECTION_ZONE = NormalizedRect(
             left = 0.03f,
             top = 0.56f,
@@ -165,6 +209,7 @@ data class SessionUiState(
     val overlapWarning: String? = null,
     val overlayServiceRunning: Boolean = false,
     val accessibilityConnected: Boolean = false,
+    val customKeyboardConnected: Boolean = false,
     val zoneSelectorActive: Boolean = false,
     val lastForegroundPackage: String? = null,
     val lastScannedPreview: String? = null,

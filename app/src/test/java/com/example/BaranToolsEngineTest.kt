@@ -184,4 +184,36 @@ class BaranToolsEngineTest {
         engine.setZoneSelectorActive(false)
         assertFalse(engine.state.value.zoneSelectorActive)
     }
+
+    @Test
+    fun customReplyPreset_specToggleControlsSpFlow() {
+        val engine = BaranSessionEngine()
+        val noSpec = engine.addReplyPreset(
+            title = "На форум",
+            text = "Подайте жалобу на форум с доказательствами.",
+            enterSpec = false
+        )
+        assertNotNull(noSpec)
+
+        engine.ingestRawLine("Viktor_Baran[38]: игрок мешает")
+        engine.acceptReport(presetId = noSpec!!.id)
+        assertEquals("/ans 38 Подайте жалобу на форум с доказательствами.", engine.state.value.pendingCommand)
+
+        // Confirm /ans -> with enterSpec=false it MUST complete directly without entering /sp or Panel 2
+        engine.confirmAnsSent()
+        assertFalse(engine.state.value.panel2Visible)
+        assertNull(engine.state.value.panel2Report)
+        assertEquals(1, engine.state.value.processedCount)
+        assertNull(engine.state.value.primaryReport)
+
+        // Toggle enterSpec ON for that same preset and test again
+        engine.updateReplyPresetSpec(noSpec.id, enterSpec = true)
+        engine.ingestRawLine("Alex_Miller[125]: нужна помощь")
+        engine.acceptReport(presetId = noSpec.id)
+        engine.confirmAnsSent()
+        assertEquals(ReportStatus.ANS_SENT_WAITING_CHAT_REOPEN, engine.state.value.primaryReport?.status)
+        engine.onChatInputOpened(reliableDetection = true)
+        assertTrue(engine.state.value.panel2Visible)
+        assertEquals(125, engine.state.value.panel2Report?.playerId)
+    }
 }

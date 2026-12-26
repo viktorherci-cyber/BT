@@ -26,6 +26,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.AccessibilityNew
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CropFree
+import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -84,6 +85,8 @@ fun DashboardScreen(
     onToggleService: () -> Unit,
     onOpenOverlaySettings: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
+    onOpenKeyboardSettings: () -> Unit,
+    onShowKeyboardPicker: () -> Unit,
     onNotificationsResult: (Boolean) -> Unit,
     onNavigateToTestMode: () -> Unit,
     onNavigateToZoneConfig: () -> Unit,
@@ -151,7 +154,8 @@ fun DashboardScreen(
                             StatusPill(
                                 label = if (state.overlayServiceRunning) "АКТИВЕН" else "ГОТОВ",
                                 activeColor = if (state.overlayServiceRunning) SignalEmerald else AmberBright,
-                                containerColor = if (state.overlayServiceRunning) SignalEmeraldContainer else AmberContainer
+                                containerColor = if (state.overlayServiceRunning) SignalEmeraldContainer else AmberContainer,
+                                pulse = state.overlayServiceRunning
                             )
                         }
 
@@ -352,6 +356,12 @@ fun DashboardScreen(
                                 onCopy = { onCopyCommand(cmd) }
                             )
                         }
+                        val activePreset = state.settings.activePreset
+                        Text(
+                            text = "Ответ: «${activePreset.title}» • ${if (activePreset.enterSpec) "со входом в /sp" else "без входа в /sp"}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (activePreset.enterSpec) SignalEmerald else InkMuted
+                        )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -369,7 +379,7 @@ fun DashboardScreen(
                                             contentColor = ObsidianBg
                                         )
                                     ) {
-                                        Text("ПРИНЯТЬ")
+                                        Text(if (activePreset.enterSpec) "ПРИНЯТЬ + SP" else "ОТВЕТИТЬ")
                                     }
                                     OutlinedButton(
                                         onClick = onSkipActive,
@@ -438,24 +448,36 @@ fun DashboardScreen(
                 PermissionCard(
                     icon = Icons.Rounded.AccessibilityNew,
                     title = "Специальные возможности",
-                    description = "Чтение текста в зоне чата и безопасная подстановка команд при активном поле ввода.",
+                    description = "Чтение текста в зоне экрана и автоматическая вставка команд без буфера обмена.",
                     granted = permissions.accessibilityEnabled || state.accessibilityConnected,
                     actionLabel = if (permissions.accessibilityEnabled || state.accessibilityConnected) "Включено" else "Открыть",
                     onClick = onOpenAccessibilitySettings,
                     testTag = "permission_accessibility_card"
                 )
                 PermissionCard(
-                    icon = Icons.Rounded.NotificationsActive,
-                    title = "Уведомления и сигнал",
-                    description = "Звуковой сигнал и баннер при появлении нового репорта в очереди.",
-                    granted = permissions.notificationsGranted,
-                    actionLabel = if (permissions.notificationsGranted) "Разрешено" else "Запросить",
+                    icon = Icons.Rounded.Keyboard,
+                    title = "Прозрачная клавиатура (без кнопок)",
+                    description = if (permissions.customKeyboardSelected) {
+                        "Активна: не закрывает экран игры, точно видит открытие/закрытие чата и вставляет команды напрямую."
+                    } else if (permissions.customKeyboardEnabled) {
+                        "Включена — нажмите «Выбрать», чтобы переключиться на неё перед игрой."
+                    } else {
+                        "Невидимая клавиатура без кнопок: чат остаётся открыт, /ans и /sp вставляются автоматически без копирования."
+                    },
+                    granted = permissions.customKeyboardSelected || state.customKeyboardConnected,
+                    actionLabel = when {
+                        permissions.customKeyboardSelected -> "Активна"
+                        permissions.customKeyboardEnabled -> "Выбрать"
+                        else -> "Включить"
+                    },
                     onClick = {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        if (permissions.customKeyboardEnabled) {
+                            onShowKeyboardPicker()
+                        } else {
+                            onOpenKeyboardSettings()
                         }
                     },
-                    testTag = "permission_notifications_card"
+                    testTag = "permission_keyboard_card"
                 )
             }
         }

@@ -8,8 +8,10 @@ import com.example.data.BaranDatabase
 import com.example.data.BaranSessionEngine
 import com.example.data.ReportHistoryEntity
 import com.example.data.SettingsStore
+import com.example.data.SoundCue
 import com.example.service.AlertNotifier
 import com.example.service.BaranAccessibilityService
+import com.example.service.SoundFxManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -23,6 +25,8 @@ class BaranApplication : Application() {
         private set
     lateinit var settingsStore: SettingsStore
         private set
+    lateinit var soundFx: SoundFxManager
+        private set
     lateinit var alertNotifier: AlertNotifier
         private set
     lateinit var sessionEngine: BaranSessionEngine
@@ -32,7 +36,8 @@ class BaranApplication : Application() {
         super.onCreate()
         database = BaranDatabase.getInstance(this)
         settingsStore = SettingsStore(this)
-        alertNotifier = AlertNotifier(this)
+        soundFx = SoundFxManager()
+        alertNotifier = AlertNotifier(this, soundFx)
 
         val initialSettings = settingsStore.load()
         sessionEngine = BaranSessionEngine(
@@ -63,9 +68,24 @@ class BaranApplication : Application() {
                 settingsStore.save(settings)
             },
             onCommandReadyForGame = { command, tryInject ->
-                copyToClipboard(command)
                 if (tryInject) {
-                    BaranAccessibilityService.instance?.tryInjectCommand(command)
+                    val insertedByIme = com.example.service.BaranInputMethodService.instance
+                        ?.insertAndSubmit(command, pressEnter = true) == true
+                    if (!insertedByIme) {
+                        BaranAccessibilityService.instance?.tryInjectCommand(command)
+                    }
+                }
+            },
+            onSoundCue = { cue, settings ->
+                if (settings.soundEnabled) {
+                    when (cue) {
+                        SoundCue.NEW_REPORT -> soundFx.playNewReport()
+                        SoundCue.ACCEPT -> soundFx.playAccept()
+                        SoundCue.SKIP -> soundFx.playSkip()
+                        SoundCue.COMMAND -> soundFx.playCommand()
+                        SoundCue.SUCCESS -> soundFx.playSuccess()
+                        SoundCue.ERROR -> soundFx.playError()
+                    }
                 }
             }
         )

@@ -507,12 +507,12 @@ fun ZoneConfigScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Подсвечивать рамку зоны поверх экрана",
+                            text = "Еле заметная рамка зоны поверх экрана",
                             style = MaterialTheme.typography.titleSmall,
                             color = InkPrimary
                         )
                         Text(
-                            text = "Показывает полупрозрачную границу отслеживаемой области (не мешает нажатиям)",
+                            text = "Тонкая полупрозрачная линия, не мешает игре и нажатиям",
                             style = MaterialTheme.typography.bodySmall,
                             color = InkMuted
                         )

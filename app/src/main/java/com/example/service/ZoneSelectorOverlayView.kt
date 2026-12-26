@@ -60,8 +60,8 @@ class ZoneSelectorOverlayView(
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(18).toFloat()
-                setColor(Color.parseColor("#F0151A22"))
-                setStroke(dp(2), Color.parseColor("#FF38BDF8"))
+                setColor(Color.parseColor("#F013182B"))
+                setStroke(dp(2), Color.parseColor("#FF8B5CF6"))
             }
             setPadding(dp(14), dp(12), dp(14), dp(12))
 
@@ -72,13 +72,13 @@ class ZoneSelectorOverlayView(
             }
             topRow.addView(TextView(context).apply {
                 text = "ВЫБОР ЗОНЫ НА ЭКРАНЕ"
-                setTextColor(Color.parseColor("#FF38BDF8"))
+                setTextColor(Color.parseColor("#FF22D3EE"))
                 textSize = 12f
                 typeface = Typeface.DEFAULT_BOLD
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             })
             coordsLabel.apply {
-                setTextColor(Color.parseColor("#FFFBBF24"))
+                setTextColor(Color.parseColor("#FFA78BFA"))
                 textSize = 11f
                 typeface = Typeface.MONOSPACE
             }
@@ -112,10 +112,10 @@ class ZoneSelectorOverlayView(
                 orientation = LinearLayout.HORIZONTAL
                 setPadding(0, dp(10), 0, 0)
             }
-            actionRow.addView(actionButton("ОТМЕНА", "#FF27303F", "#FFF3F6FA") {
+            actionRow.addView(actionButton("ОТМЕНА", "#FF252F52", "#FFF4F7FF") {
                 onCancel()
             }, weightedLp(marginEndDp = 8, heightDp = 44))
-            actionRow.addView(actionButton("СОХРАНИТЬ", "#FF10B981", "#FF061A12") {
+            actionRow.addView(actionButton("СОХРАНИТЬ", "#FF14E0A3", "#FF05201A") {
                 onSave(currentZone.clamped())
             }, weightedLp(heightDp = 44))
             addView(actionRow)
@@ -183,31 +183,31 @@ class ZoneSelectorOverlayView(
     private inner class ZoneCanvasView(context: Context) : View(context) {
 
         private val scrimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#990A0D12")
+            color = Color.parseColor("#A6090B15")
             style = Paint.Style.FILL
         }
         private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#FF38BDF8")
+            color = Color.parseColor("#FF22D3EE")
             style = Paint.Style.STROKE
             strokeWidth = dp(3).toFloat()
         }
         private val dashPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#88F59E0B")
+            color = Color.parseColor("#88A78BFA")
             style = Paint.Style.STROKE
             strokeWidth = dp(1).toFloat()
             pathEffect = DashPathEffect(floatArrayOf(dp(8).toFloat(), dp(6).toFloat()), 0f)
         }
         private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#FFF59E0B")
+            color = Color.parseColor("#FF8B5CF6")
             style = Paint.Style.FILL
         }
         private val handleStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#FF0E1117")
+            color = Color.parseColor("#FF14E0A3")
             style = Paint.Style.STROKE
             strokeWidth = dp(2).toFloat()
         }
         private val labelBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#CC0F2B3B")
+            color = Color.parseColor("#CC1C2340")
             style = Paint.Style.FILL
         }
         private val labelTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
