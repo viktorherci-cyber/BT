@@ -17,11 +17,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Dashboard
-import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material.icons.rounded.Dashboard
-import androidx.compose.material.icons.rounded.Tune
+import androidx.annotation.DrawableRes
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -42,8 +38,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.BaranViewModel
@@ -59,12 +55,12 @@ import com.example.ui.theme.ObsidianSurface
 enum class BaranTab(
     val route: String,
     val label: String,
-    val selectedIcon: ImageVector,
-    val unselectedIcon: ImageVector,
+    @DrawableRes val selectedIconRes: Int,
+    @DrawableRes val unselectedIconRes: Int,
     val testTag: String
 ) {
-    DASHBOARD("dashboard", "Пульт", Icons.Rounded.Dashboard, Icons.Outlined.Dashboard, "nav_dashboard"),
-    SETTINGS("settings", "Настройки", Icons.Rounded.Tune, Icons.Outlined.Tune, "nav_settings")
+    DASHBOARD("dashboard", "Пульт", R.drawable.ic_ui_dashboard, R.drawable.ic_ui_dashboard_outline, "nav_dashboard"),
+    SETTINGS("settings", "Настройки", R.drawable.ic_ui_tune, R.drawable.ic_ui_tune, "nav_settings")
 }
 
 class MainActivity : ComponentActivity() {
@@ -91,7 +87,6 @@ class MainActivity : ComponentActivity() {
 fun BaranToolsApp(viewModel: BaranViewModel) {
     val state by viewModel.sessionState.collectAsStateWithLifecycle()
     val permissions by viewModel.permissions.collectAsStateWithLifecycle()
-    val history by viewModel.history.collectAsStateWithLifecycle()
     val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
 
     var currentTab by rememberSaveable { mutableStateOf(BaranTab.DASHBOARD) }
@@ -128,7 +123,7 @@ fun BaranToolsApp(viewModel: BaranViewModel) {
                                 onClick = { currentTab = tab },
                                 icon = {
                                     Icon(
-                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                        painter = painterResource(if (selected) tab.selectedIconRes else tab.unselectedIconRes),
                                         contentDescription = tab.label
                                     )
                                 },
@@ -164,7 +159,7 @@ fun BaranToolsApp(viewModel: BaranViewModel) {
                                 onClick = { currentTab = tab },
                                 icon = {
                                     Icon(
-                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                        painter = painterResource(if (selected) tab.selectedIconRes else tab.unselectedIconRes),
                                         contentDescription = tab.label
                                     )
                                 },
@@ -219,22 +214,25 @@ fun BaranToolsApp(viewModel: BaranViewModel) {
                                 onUnmute = viewModel::triggerUnmute,
                                 onSpoff = viewModel::triggerSpoff
                             )
-                            BaranTab.SETTINGS -> SettingsScreen(
-                                state = state,
-                                history = history,
-                                onUpdateSettings = viewModel::updateSettings,
-                                onOpenMyIdZoneSelector = viewModel::openMyIdZoneSelector,
-                                onSelectPreset = viewModel::selectReplyPreset,
-                                onAddPreset = viewModel::addReplyPreset,
-                                onTogglePresetSpec = viewModel::toggleReplyPresetSpec,
-                                onDeletePreset = viewModel::deleteReplyPreset,
-                                onAddPunishmentTemplate = viewModel::addPunishmentTemplate,
-                                onDeletePunishmentTemplate = viewModel::deletePunishmentTemplate,
-                                onTestReportLine = viewModel::testReportLine,
-                                onOpenAutoClickSetup = viewModel::openAutoClickSetup,
-                                onResetLayout = viewModel::resetLayout,
-                                onClearHistory = viewModel::clearHistory
-                            )
+                            BaranTab.SETTINGS -> {
+                                val history by viewModel.history.collectAsStateWithLifecycle()
+                                SettingsScreen(
+                                    state = state,
+                                    history = history,
+                                    onUpdateSettings = viewModel::updateSettings,
+                                    onOpenMyIdZoneSelector = viewModel::openMyIdZoneSelector,
+                                    onSelectPreset = viewModel::selectReplyPreset,
+                                    onAddPreset = viewModel::addReplyPreset,
+                                    onTogglePresetSpec = viewModel::toggleReplyPresetSpec,
+                                    onDeletePreset = viewModel::deleteReplyPreset,
+                                    onAddPunishmentTemplate = viewModel::addPunishmentTemplate,
+                                    onDeletePunishmentTemplate = viewModel::deletePunishmentTemplate,
+                                    onTestReportLine = viewModel::testReportLine,
+                                    onOpenAutoClickSetup = viewModel::openAutoClickSetup,
+                                    onResetLayout = viewModel::resetLayout,
+                                    onClearHistory = viewModel::clearHistory
+                                )
+                            }
                         }
                     }
                 }

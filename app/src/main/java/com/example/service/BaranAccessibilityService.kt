@@ -32,6 +32,7 @@ class BaranAccessibilityService : AccessibilityService() {
 
     private var chatWasOpen = false
     private var lastScanTimeMs = 0L
+    private var lastMyIdScanTimeMs = 0L
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private val sessionEngine: BaranSessionEngine?
@@ -72,7 +73,10 @@ class BaranAccessibilityService : AccessibilityService() {
 
         val screenSize = getScreenSize()
         val zonePx = toPixelRect(settings.detectionZone, screenSize.first, screenSize.second)
-        val myIdZonePx = if (settings.myIdZoneConfigured) {
+        val shouldScanMyId = settings.myIdZoneConfigured &&
+            (settings.myPlayerId.isBlank() || now - lastMyIdScanTimeMs >= 2500L)
+        val myIdZonePx = if (shouldScanMyId) {
+            lastMyIdScanTimeMs = now
             toPixelRect(settings.myIdZone, screenSize.first, screenSize.second)
         } else null
         val scanFullScreen = settings.scanFullScreen

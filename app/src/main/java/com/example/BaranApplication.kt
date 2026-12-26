@@ -22,6 +22,7 @@ import kotlinx.coroutines.launch
 class BaranApplication : Application() {
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val persistScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
     private val mainHandler = Handler(Looper.getMainLooper())
     private var pendingAutoClickRunnable: Runnable? = null
 
@@ -69,7 +70,9 @@ class BaranApplication : Application() {
                 )
             },
             onSettingsPersist = { settings ->
-                settingsStore.save(settings)
+                persistScope.launch {
+                    settingsStore.save(settings)
+                }
             },
             onCommandReadyForGame = { command, tryInject ->
                 if (tryInject) {

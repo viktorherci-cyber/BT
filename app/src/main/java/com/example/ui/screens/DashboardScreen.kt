@@ -15,16 +15,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.annotation.DrawableRes
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AccessibilityNew
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.CropFree
-import androidx.compose.material.icons.rounded.Keyboard
-import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material.icons.rounded.TouchApp
-import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -39,10 +33,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.BaranSettings
 import com.example.data.ReportStatus
 import com.example.data.SessionUiState
@@ -159,10 +154,17 @@ fun DashboardScreen(
                             contentColor = if (state.overlayServiceRunning) SignalCrimson else OnAmber
                         )
                     ) {
-                        Icon(
-                            imageVector = if (state.overlayServiceRunning) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
-                            contentDescription = null
-                        )
+                        if (state.overlayServiceRunning) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_ui_stop),
+                                contentDescription = null
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = null
+                            )
+                        }
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = if (state.overlayServiceRunning) "ОСТАНОВИТЬ ПАНЕЛИ" else "ЗАПУСТИТЬ ПАНЕЛИ",
@@ -191,7 +193,7 @@ fun DashboardScreen(
                         contentColor = SignalCyan
                     )
                 ) {
-                    Icon(Icons.Rounded.CropFree, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(painterResource(R.drawable.ic_ui_crop_free), contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Зона чата", fontWeight = FontWeight.Bold)
                 }
@@ -208,7 +210,7 @@ fun DashboardScreen(
                         contentColor = AmberBright
                     )
                 ) {
-                    Icon(Icons.Rounded.TouchApp, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(painterResource(R.drawable.ic_ui_touch_app), contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Автокликер", fontWeight = FontWeight.Bold)
                 }
@@ -371,7 +373,7 @@ fun DashboardScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = AmberBright, modifier = Modifier.size(16.dp))
+                                    Icon(painterResource(R.drawable.ic_ui_warning), contentDescription = null, tint = AmberBright, modifier = Modifier.size(16.dp))
                                     Text(state.chatPromptMessage, color = AmberBright, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                                 }
                             }
@@ -506,7 +508,7 @@ fun DashboardScreen(
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 PermissionRow(
-                    icon = Icons.Rounded.Layers,
+                    iconRes = R.drawable.ic_ui_layers,
                     title = "Поверх других окон",
                     granted = permissions.canDrawOverlays,
                     actionLabel = if (permissions.canDrawOverlays) "Готово" else "Включить",
@@ -514,7 +516,7 @@ fun DashboardScreen(
                     testTag = "perm_overlay_button"
                 )
                 PermissionRow(
-                    icon = Icons.Rounded.AccessibilityNew,
+                    iconRes = R.drawable.ic_ui_accessibility,
                     title = "Спецвозможности (чат + автокликер)",
                     granted = permissions.accessibilityEnabled,
                     actionLabel = if (permissions.accessibilityEnabled) "Готово" else "Включить",
@@ -522,7 +524,7 @@ fun DashboardScreen(
                     testTag = "perm_accessibility_button"
                 )
                 PermissionRow(
-                    icon = Icons.Rounded.Keyboard,
+                    iconRes = R.drawable.ic_ui_keyboard,
                     title = "Прозрачная клавиатура Baran",
                     granted = permissions.customKeyboardSelected,
                     actionLabel = when {
@@ -542,7 +544,7 @@ fun DashboardScreen(
 
 @Composable
 private fun PermissionRow(
-    icon: ImageVector,
+    @DrawableRes iconRes: Int,
     title: String,
     granted: Boolean,
     actionLabel: String,
@@ -561,12 +563,21 @@ private fun PermissionRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Icon(
-                imageVector = if (granted) Icons.Rounded.CheckCircle else icon,
-                contentDescription = null,
-                tint = if (granted) SignalEmerald else AmberBright,
-                modifier = Modifier.size(22.dp)
-            )
+            if (granted) {
+                Icon(
+                    imageVector = Icons.Rounded.CheckCircle,
+                    contentDescription = null,
+                    tint = SignalEmerald,
+                    modifier = Modifier.size(22.dp)
+                )
+            } else {
+                Icon(
+                    painter = painterResource(iconRes),
+                    contentDescription = null,
+                    tint = AmberBright,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleSmall,

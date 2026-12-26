@@ -19,8 +19,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -160,7 +158,7 @@ fun CommandPreviewPill(
                     modifier = Modifier.testTag("copy_command_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.ContentCopy,
+                        painter = painterResource(R.drawable.ic_ui_content_copy),
                         contentDescription = "Скопировать команду",
                         tint = InkSecondary,
                         modifier = Modifier.size(18.dp)

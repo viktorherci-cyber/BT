@@ -30,6 +30,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -49,10 +51,10 @@ class BaranViewModel(application: Application) : AndroidViewModel(application) {
 
     val sessionState: StateFlow<SessionUiState> = engine.state
 
-    val history: StateFlow<List<ReportHistoryEntity>> = baranApp.database
-        .reportHistoryDao()
-        .observeHistory()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val history: StateFlow<List<ReportHistoryEntity>> = flow {
+        val dao = withContext(Dispatchers.IO) { baranApp.database.reportHistoryDao() }
+        emitAll(dao.observeHistory())
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _permissions = MutableStateFlow(PermissionStatus())
     val permissions: StateFlow<PermissionStatus> = _permissions.asStateFlow()

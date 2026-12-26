@@ -62,6 +62,8 @@ class BaranOverlayService : Service() {
     private var isDraggingPanel1 = false
     private var otherRepliesExpanded = false
     private var lastRenderedRepliesKey: String? = null
+    private var lastP1BorderKey: String? = null
+    private var lastP1ChipsKey: String? = null
 
     private var zoneOverlayView: View? = null
     private var zoneOverlayParams: WindowManager.LayoutParams? = null
@@ -328,6 +330,8 @@ class BaranOverlayService : Service() {
         removeViewSafely(p1Holder?.root)
         p1Holder = null
         p1Params = null
+        lastP1BorderKey = null
+        lastP1ChipsKey = null
 
         secondaryPanels.destroyAll()
 
@@ -742,16 +746,20 @@ class BaranOverlayService : Service() {
         val params = p1Params ?: return
         val collapsed = p1.collapsed
 
-        holder.root.background = roundedBg(
-            OverlayColors.PANEL_BG,
-            when {
-                p1.locked -> OverlayColors.PANEL_BORDER_LOCKED
-                report != null -> OverlayColors.PANEL_BORDER_REPORT
-                else -> OverlayColors.PANEL_BORDER
-            },
-            strokeDp = 2,
-            radiusDp = 12
-        )
+        val borderKey = "${p1.locked}:${report != null}"
+        if (borderKey != lastP1BorderKey) {
+            lastP1BorderKey = borderKey
+            holder.root.background = roundedBg(
+                OverlayColors.PANEL_BG,
+                when {
+                    p1.locked -> OverlayColors.PANEL_BORDER_LOCKED
+                    report != null -> OverlayColors.PANEL_BORDER_REPORT
+                    else -> OverlayColors.PANEL_BORDER
+                },
+                strokeDp = 2,
+                radiusDp = 12
+            )
+        }
 
         holder.title.text = when {
             collapsed && pendingCount > 0 -> "BARAN ($pendingCount)"
@@ -760,31 +768,35 @@ class BaranOverlayService : Service() {
             else -> "BARAN"
         }
 
-        holder.mePill.background = roundedBg(
-            if (state.settings.mePanelVisible) OverlayColors.CYAN_BG else OverlayColors.TILE_BG,
-            if (state.settings.mePanelVisible) OverlayColors.CYAN_STROKE else OverlayColors.TILE_BORDER,
-            1, 7
-        )
-        holder.admPill.background = roundedBg(
-            if (state.settings.adminPanelVisible) OverlayColors.AMBER_BG else OverlayColors.TILE_BG,
-            if (state.settings.adminPanelVisible) OverlayColors.AMBER_STROKE else OverlayColors.TILE_BORDER,
-            1, 7
-        )
+        val chipsKey = "${state.settings.mePanelVisible}:${state.settings.adminPanelVisible}:${p1.locked}:${state.settings.autoClickEnabled}:$collapsed"
+        if (chipsKey != lastP1ChipsKey) {
+            lastP1ChipsKey = chipsKey
+            holder.mePill.background = roundedBg(
+                if (state.settings.mePanelVisible) OverlayColors.CYAN_BG else OverlayColors.TILE_BG,
+                if (state.settings.mePanelVisible) OverlayColors.CYAN_STROKE else OverlayColors.TILE_BORDER,
+                1, 7
+            )
+            holder.admPill.background = roundedBg(
+                if (state.settings.adminPanelVisible) OverlayColors.AMBER_BG else OverlayColors.TILE_BG,
+                if (state.settings.adminPanelVisible) OverlayColors.AMBER_STROKE else OverlayColors.TILE_BORDER,
+                1, 7
+            )
 
-        holder.lockIcon.setImageResource(if (p1.locked) R.drawable.ic_ov_lock else R.drawable.ic_ov_unlock)
-        holder.lockIcon.setColorFilter(Color.parseColor(if (p1.locked) OverlayColors.AMBER_TEXT else OverlayColors.TILE_TEXT))
-        holder.lockIcon.visibility = if (collapsed) View.GONE else View.VISIBLE
-        holder.zoneIcon.visibility = if (collapsed) View.GONE else View.VISIBLE
-        holder.clickIcon.visibility = if (collapsed) View.GONE else View.VISIBLE
-        holder.clickIcon.background = roundedBg(
-            if (state.settings.autoClickEnabled) OverlayColors.EMERALD_BG else OverlayColors.PURPLE_BG,
-            if (state.settings.autoClickEnabled) OverlayColors.EMERALD_STROKE else OverlayColors.PURPLE_STROKE,
-            1, 7
-        )
-        holder.clickIcon.setColorFilter(
-            Color.parseColor(if (state.settings.autoClickEnabled) OverlayColors.EMERALD_TEXT else OverlayColors.PURPLE_TEXT)
-        )
-        holder.collapseIcon.setImageResource(if (collapsed) R.drawable.ic_ov_expand else R.drawable.ic_ov_collapse)
+            holder.lockIcon.setImageResource(if (p1.locked) R.drawable.ic_ov_lock else R.drawable.ic_ov_unlock)
+            holder.lockIcon.setColorFilter(Color.parseColor(if (p1.locked) OverlayColors.AMBER_TEXT else OverlayColors.TILE_TEXT))
+            holder.lockIcon.visibility = if (collapsed) View.GONE else View.VISIBLE
+            holder.zoneIcon.visibility = if (collapsed) View.GONE else View.VISIBLE
+            holder.clickIcon.visibility = if (collapsed) View.GONE else View.VISIBLE
+            holder.clickIcon.background = roundedBg(
+                if (state.settings.autoClickEnabled) OverlayColors.EMERALD_BG else OverlayColors.PURPLE_BG,
+                if (state.settings.autoClickEnabled) OverlayColors.EMERALD_STROKE else OverlayColors.PURPLE_STROKE,
+                1, 7
+            )
+            holder.clickIcon.setColorFilter(
+                Color.parseColor(if (state.settings.autoClickEnabled) OverlayColors.EMERALD_TEXT else OverlayColors.PURPLE_TEXT)
+            )
+            holder.collapseIcon.setImageResource(if (collapsed) R.drawable.ic_ov_expand else R.drawable.ic_ov_collapse)
+        }
 
         holder.scroll.visibility = if (collapsed) View.GONE else View.VISIBLE
         holder.footerRow.visibility = if (collapsed) View.GONE else View.VISIBLE

@@ -20,10 +20,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.RadioButtonUnchecked
-import androidx.compose.material.icons.rounded.RestartAlt
-import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -48,11 +44,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
+import com.example.R
 import com.example.data.BaranSettings
 import com.example.data.PunishmentType
 import com.example.data.ReportHistoryEntity
@@ -145,7 +143,7 @@ fun SettingsScreen(
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = AmberContainer, contentColor = AmberBright)
                     ) {
-                        Icon(Icons.Rounded.TouchApp, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(painterResource(R.drawable.ic_ui_touch_app), contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
                         Text("Настроить точки поверх игры", fontWeight = FontWeight.Bold)
                     }
@@ -245,16 +243,25 @@ fun SettingsScreen(
                             modifier = Modifier.fillMaxWidth().clickable { onSelectPreset(preset.id) },
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = if (selected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
-                                contentDescription = null,
-                                tint = if (selected) SignalEmerald else InkMuted,
-                                modifier = Modifier.size(20.dp)
-                            )
+                            if (selected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CheckCircle,
+                                    contentDescription = null,
+                                    tint = SignalEmerald,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            } else {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_ui_radio_unchecked),
+                                    contentDescription = null,
+                                    tint = InkMuted,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                             Spacer(Modifier.width(8.dp))
                             Text(preset.title, color = InkPrimary, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                             IconButton(onClick = { onDeletePreset(preset.id) }) {
-                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Удалить", tint = SignalCrimson)
+                                Icon(painterResource(R.drawable.ic_ui_delete_outline), contentDescription = "Удалить", tint = SignalCrimson)
                             }
                         }
                         Text(preset.text, color = InkSecondary, style = MaterialTheme.typography.bodySmall)
@@ -448,7 +455,7 @@ fun SettingsScreen(
                             Text(tpl.buildCommand(40), color = InkMuted, style = MaterialTheme.typography.labelSmall)
                         }
                         IconButton(onClick = { onDeletePunishmentTemplate(tpl.id) }) {
-                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Удалить", tint = SignalCrimson)
+                            Icon(painterResource(R.drawable.ic_ui_delete_outline), contentDescription = "Удалить", tint = SignalCrimson)
                         }
                     }
                 }
@@ -561,7 +568,7 @@ fun SettingsScreen(
                         border = BorderStroke(1.dp, ObsidianBorder),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = InkSecondary)
                     ) {
-                        Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(painterResource(R.drawable.ic_ui_restart_alt), contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Сбросить позиции панелей и зоны")
                     }
