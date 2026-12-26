@@ -14,15 +14,15 @@ import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
 import android.util.DisplayMetrics
-import android.util.TypedValue
 import android.view.Display
 import android.view.Gravity
-import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
 import com.example.BaranApplication
@@ -30,6 +30,7 @@ import com.example.MainActivity
 import com.example.R
 import com.example.data.BaranSessionEngine
 import com.example.data.DetectionZoneGeometry
+import com.example.data.ReplyPreset
 import com.example.data.ReportStatus
 import com.example.data.SessionUiState
 import kotlinx.coroutines.CoroutineScope
@@ -43,29 +44,32 @@ import kotlin.math.abs
 
 /**
  * Flicker-free persistent overlay service over Grand Mobile (and any app):
- * - Panel 1 ("BARAN TOOLS"): updated IN-PLACE (zero remove/add flashes!), only СЛЕДИТЬ & ПРОПУСТИТЬ,
- *   plus direct on-screen lock (pin), size (-/+), ЗОНА, КЛИК (auto-clicker setup), and collapse.
- * - Panel 2 ("БЫСТРЫЕ ДЕЙСТВИЯ"): updated IN-PLACE, with SLAP, SPAWN, and /spoff (closes Panel 2!).
- * - Subtle faint zone overlay frame + full-screen Zone Selector + 2-point Auto-Clicker Setup.
+ * - Panel 1 ("BARAN TOOLS"): СЛЕДИТЬ (/sp ID), ПРОПУСТИТЬ, ДРУГИЕ ОТВЕТЫ (user presets),
+ *   ME & АДМ panel toggles, ЗОНА, КЛИК, lock/unlock, collapse, and independent WxH corner resize.
+ * - SecondaryOverlayPanels: ME panel, АДМИН panel, and PC-Tools-style Spec Actions panel (ДЕЙСТВИЯ).
+ * - Built-in translucent NumericIdKeypadOverlayView for instant ID entry.
+ * - Strictly vector icons only — zero emojis.
  */
 class BaranOverlayService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var windowManager: WindowManager
+    private lateinit var secondaryPanels: SecondaryOverlayPanels
     private var collectorJob: Job? = null
 
     private var p1Holder: Panel1Holder? = null
     private var p1Params: WindowManager.LayoutParams? = null
-    private var p2Holder: Panel2Holder? = null
-    private var p2Params: WindowManager.LayoutParams? = null
+    private var isDraggingPanel1 = false
+    private var otherRepliesExpanded = false
+    private var lastRenderedRepliesKey: String? = null
+
     private var zoneOverlayView: View? = null
     private var zoneOverlayParams: WindowManager.LayoutParams? = null
+    private var lastZoneKey: String? = null
+
     private var zoneSelectorView: View? = null
     private var autoClickSetupView: View? = null
-
-    private var isDraggingPanel1 = false
-    private var isDraggingPanel2 = false
-    private var lastZoneKey: String? = null
+    private var numericKeypadView: View? = null
 
     private val engine: BaranSessionEngine
         get() = (application as BaranApplication).sessionEngine
@@ -73,6 +77,14 @@ class BaranOverlayService : Service() {
     override fun onCreate() {
         super.onCreate()
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        secondaryPanels = SecondaryOverlayPanels(
+            context = this,
+            windowManager = windowManager,
+            engine = engine,
+            overlayType = ::overlayType,
+            getScreenSize = ::getScreenSize,
+            onRequestNumericInput = ::showNumericKeypad
+        )
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -96,11 +108,13 @@ class BaranOverlayService : Service() {
                     when {
                         state.zoneSelectorActive -> {
                             hideAutoClickSetup()
+                            hideNumericKeypad()
                             setPanelsVisibility(false)
                             showZoneSelector(state)
                         }
                         state.autoClickSetupActive -> {
                             hideZoneSelector()
+                            hideNumericKeypad()
                             setPanelsVisibility(false)
                             showAutoClickSetup(state)
                         }
@@ -110,7 +124,7 @@ class BaranOverlayService : Service() {
                             setPanelsVisibility(true)
                             syncZoneOverlay(state)
                             syncPanel1InPlace(state)
-                            syncPanel2InPlace(state)
+                            secondaryPanels.syncAll(state)
                         }
                     }
                 }
@@ -157,9 +171,45 @@ class BaranOverlayService : Service() {
     private fun setPanelsVisibility(visible: Boolean) {
         val vis = if (visible) View.VISIBLE else View.GONE
         p1Holder?.root?.visibility = vis
+        secondaryPanels.setAllVisible(visible)
         if (!visible) {
-            p2Holder?.root?.visibility = View.GONE
             zoneOverlayView?.visibility = View.GONE
+        }
+    }
+
+    private fun showNumericKeypad(
+        title: String,
+        initialValue: String,
+        confirmLabel: String,
+        onConfirm: (String) -> Unit
+    ) {
+        hideNumericKeypad()
+        val keypad = NumericIdKeypadOverlayView(
+            context = this,
+            title = title,
+            initialValue = initialValue,
+            confirmLabel = confirmLabel,
+            onConfirm = { entered ->
+                hideNumericKeypad()
+                onConfirm(entered)
+            },
+            onCancel = { hideNumericKeypad() }
+        )
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            overlayType(),
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        )
+        numericKeypadView = keypad
+        runCatching { windowManager.addView(keypad, params) }
+    }
+
+    private fun hideNumericKeypad() {
+        if (numericKeypadView != null) {
+            removeViewSafely(numericKeypadView)
+            numericKeypadView = null
         }
     }
 
@@ -229,13 +279,12 @@ class BaranOverlayService : Service() {
     }
 
     private fun destroyAllWindows() {
+        hideNumericKeypad()
         removeViewSafely(p1Holder?.root)
         p1Holder = null
         p1Params = null
 
-        removeViewSafely(p2Holder?.root)
-        p2Holder = null
-        p2Params = null
+        secondaryPanels.destroyAll()
 
         removeViewSafely(zoneOverlayView)
         zoneOverlayView = null
@@ -290,38 +339,43 @@ class BaranOverlayService : Service() {
         }
     }
 
-    // ---- Persistent Zero-Flicker Panel 1 ----
+    // ---- Persistent Zero-Flicker Panel 1 (BARAN TOOLS) ----
 
     private class Panel1Holder(
         val root: LinearLayout,
+        val header: LinearLayout,
         val title: TextView,
-        val lockBtn: TextView,
-        val scaleDownBtn: TextView,
-        val scaleUpBtn: TextView,
-        val zoneBtn: TextView,
-        val clickBtn: TextView,
-        val collapseBtn: TextView,
-        val bodyContainer: LinearLayout,
+        val lockIcon: ImageView,
+        val zoneIcon: ImageView,
+        val clickIcon: ImageView,
+        val mePill: TextView,
+        val admPill: TextView,
+        val collapseIcon: ImageView,
+        val scroll: ScrollView,
         val statusText: TextView,
         val chatPromptBanner: LinearLayout,
         val chatPromptText: TextView,
         val chatAutoClickBtn: TextView,
+        val waitingHint: TextView,
         val reportBox: LinearLayout,
         val nickText: TextView,
         val idText: TextView,
         val msgText: TextView,
-        val waitingHint: TextView,
         val btnRow: LinearLayout,
         val primaryBtn: Button,
-        val secondaryBtn: Button
+        val secondaryBtn: Button,
+        val otherRepliesBtn: Button,
+        val otherRepliesList: LinearLayout,
+        val footerRow: View,
+        val resizeGrip: ImageView
     )
 
     @SuppressLint("ClickableViewAccessibility")
     private fun createPanel1Holder(): Panel1Holder {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = roundedBg("#EE13182B", "#FF313D66", strokeDp = 2, radiusDp = 16)
-            setPadding(dp(10), dp(8), dp(10), dp(8))
+            background = roundedBg(OverlayColors.PANEL_BG, OverlayColors.PANEL_BORDER, strokeDp = 2, radiusDp = 12)
+            setPadding(dp(9), dp(7), dp(9), dp(5))
         }
 
         val header = LinearLayout(this).apply {
@@ -330,43 +384,47 @@ class BaranOverlayService : Service() {
         }
 
         val title = TextView(this).apply {
-            text = "BARAN TOOLS"
-            setTextColor(Color.parseColor("#FFA78BFA"))
-            textSize = 11f
+            text = "BARAN"
+            setTextColor(Color.parseColor(OverlayColors.PURPLE_TEXT))
+            textSize = 10.5f
             typeface = Typeface.DEFAULT_BOLD
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
         header.addView(title)
 
-        val lockBtn = miniChip("🔓", "#FF1C2340", "#FFBCC6E0") { engine.togglePanel1Locked() }
-        val scaleDownBtn = miniChip("−", "#FF1C2340", "#FFBCC6E0") { engine.adjustPanel1Scale(-0.12f) }
-        val scaleUpBtn = miniChip("+", "#FF1C2340", "#FFBCC6E0") { engine.adjustPanel1Scale(0.12f) }
-        val zoneBtn = miniChip("ЗОНА", "#FF0B2D3D", "#FF22D3EE") { engine.setZoneSelectorActive(true) }
-        val clickBtn = miniChip("КЛИК", "#FF221A40", "#FFA78BFA") { engine.setAutoClickSetupActive(true) }
-        val collapseBtn = miniChip("▾", "#FF1C2340", "#FFF4F7FF") { engine.togglePanel1Collapsed() }
-
-        listOf(lockBtn, scaleDownBtn, scaleUpBtn, zoneBtn, clickBtn, collapseBtn).forEach {
-            header.addView(it)
+        val mePill = textPillChip("ME", OverlayColors.TILE_BG, OverlayColors.TILE_BORDER, OverlayColors.CYAN_TEXT) {
+            engine.toggleMePanelVisible()
         }
+        val admPill = textPillChip("АДМ", OverlayColors.TILE_BG, OverlayColors.TILE_BORDER, OverlayColors.AMBER_TEXT) {
+            engine.toggleAdminPanelVisible()
+        }
+        val lockIcon = iconChip(R.drawable.ic_ov_unlock, "Закрепить") { engine.togglePanel1Locked() }
+        val zoneIcon = iconChip(R.drawable.ic_ov_zone, "Зона чата", OverlayColors.CYAN_BG, OverlayColors.CYAN_STROKE, OverlayColors.CYAN_TEXT) {
+            engine.setZoneSelectorActive(true)
+        }
+        val clickIcon = iconChip(R.drawable.ic_ov_click, "Автокликер", OverlayColors.PURPLE_BG, OverlayColors.PURPLE_STROKE, OverlayColors.PURPLE_TEXT) {
+            engine.setAutoClickSetupActive(true)
+        }
+        val collapseIcon = iconChip(R.drawable.ic_ov_collapse, "Свернуть") { engine.togglePanel1Collapsed() }
+
+        listOf(mePill, admPill, lockIcon, zoneIcon, clickIcon, collapseIcon).forEach { header.addView(it) }
         root.addView(header)
 
-        val bodyContainer = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
+        val scroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false }
+        val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
         val statusText = TextView(this).apply {
-            textSize = 10f
+            textSize = 9.5f
             typeface = Typeface.DEFAULT_BOLD
-            setPadding(0, dp(5), 0, dp(3))
+            setPadding(0, dp(4), 0, dp(3))
         }
-        bodyContainer.addView(statusText)
+        body.addView(statusText)
 
-        // Bright "Открой чат" banner (hidden unless waiting for chat open)
         val chatPromptBanner = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = roundedBg("#FF2A1806", "#FFF59E0B", 1, 8)
-            setPadding(dp(8), dp(5), dp(6), dp(5))
+            background = roundedBg(OverlayColors.AMBER_BG, OverlayColors.AMBER_STROKE, 1, 7)
+            setPadding(dp(7), dp(4), dp(5), dp(4))
             visibility = View.GONE
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -375,113 +433,198 @@ class BaranOverlayService : Service() {
         }
         val chatPromptText = TextView(this).apply {
             text = "Открой чат"
-            setTextColor(Color.parseColor("#FFFCD34D"))
-            textSize = 11f
+            setTextColor(Color.parseColor(OverlayColors.AMBER_TEXT))
+            textSize = 10f
             typeface = Typeface.DEFAULT_BOLD
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
         val chatAutoClickBtn = TextView(this).apply {
             text = "ОТКРЫТЬ"
-            setTextColor(Color.parseColor("#FF05201A"))
+            setTextColor(Color.parseColor(OverlayColors.ON_EMERALD))
             textSize = 9f
             typeface = Typeface.DEFAULT_BOLD
-            background = roundedBg("#FF14E0A3", "#FF14E0A3", 0, 6)
-            setPadding(dp(7), dp(3), dp(7), dp(3))
+            background = roundedBg(OverlayColors.EMERALD_SOLID, OverlayColors.EMERALD_STROKE, 0, 5)
+            setPadding(dp(6), dp(3), dp(6), dp(3))
             setOnClickListener { engine.requestManualAutoClickChat() }
         }
         chatPromptBanner.addView(chatPromptText)
         chatPromptBanner.addView(chatAutoClickBtn)
-        bodyContainer.addView(chatPromptBanner)
+        body.addView(chatPromptBanner)
 
         val waitingHint = TextView(this).apply {
             text = "Ожидание репорта..."
-            setTextColor(Color.parseColor("#FF8F9CC2"))
-            textSize = 11f
+            setTextColor(Color.parseColor(OverlayColors.MUTED_TEXT))
+            textSize = 10.5f
             setPadding(0, dp(2), 0, dp(2))
         }
-        bodyContainer.addView(waitingHint)
+        body.addView(waitingHint)
 
         val reportBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
         }
         val nickText = TextView(this).apply {
-            setTextColor(Color.parseColor("#FFF4F7FF"))
-            textSize = 13f
+            setTextColor(Color.parseColor(OverlayColors.TILE_TEXT))
+            textSize = 12.5f
             typeface = Typeface.DEFAULT_BOLD
         }
         val idText = TextView(this).apply {
-            setTextColor(Color.parseColor("#FF22D3EE"))
-            textSize = 12f
+            setTextColor(Color.parseColor(OverlayColors.CYAN_TEXT))
+            textSize = 11f
             typeface = Typeface.MONOSPACE
         }
         val msgText = TextView(this).apply {
-            setTextColor(Color.parseColor("#FFE4ECFF"))
-            textSize = 12f
-            background = roundedBg("#FF0B0E1A", "#FF313D66", 1, 8)
-            setPadding(dp(8), dp(6), dp(8), dp(6))
+            setTextColor(Color.parseColor("#FFE2E8F0"))
+            textSize = 11.5f
+            background = roundedBg(OverlayColors.BODY_BG, OverlayColors.PANEL_BORDER, 1, 8)
+            setPadding(dp(7), dp(5), dp(7), dp(5))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(3) }
+        }
+        reportBox.addView(nickText)
+        reportBox.addView(idText)
+        reportBox.addView(msgText)
+        body.addView(reportBox)
+
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            visibility = View.GONE
+            setPadding(0, dp(6), 0, 0)
+        }
+        val primaryBtn = hudButton(
+            "СЛЕДИТЬ", OverlayColors.EMERALD_SOLID, OverlayColors.EMERALD_STROKE, OverlayColors.ON_EMERALD,
+            textSizeSp = 10.5f, heightDp = 38
+        ) {
+            val report = engine.state.value.primaryReport ?: return@hudButton
+            if (report.status == ReportStatus.SP_SENT_QUICK_ACTIONS) {
+                engine.completeActiveReport(report.queueId)
+            } else {
+                engine.followReport(report.queueId)
+            }
+        }
+        val secondaryBtn = hudButton(
+            "ПРОПУСТИТЬ", OverlayColors.CRIMSON_BG, OverlayColors.CRIMSON_STROKE, OverlayColors.CRIMSON_TEXT,
+            textSizeSp = 10.5f, heightDp = 38
+        ) {
+            val report = engine.state.value.primaryReport ?: return@hudButton
+            otherRepliesExpanded = false
+            engine.skipReport(report.queueId)
+        }
+        btnRow.addView(primaryBtn, LinearLayout.LayoutParams(0, dp(38), 1f).apply { marginEnd = dp(5) })
+        btnRow.addView(secondaryBtn, LinearLayout.LayoutParams(0, dp(38), 1f))
+        body.addView(btnRow)
+
+        val otherRepliesBtn = hudButton(
+            "ДРУГИЕ ОТВЕТЫ",
+            OverlayColors.TILE_BG,
+            OverlayColors.TILE_BORDER,
+            OverlayColors.TILE_TEXT,
+            textSizeSp = 10f,
+            heightDp = 32
+        ) {
+            otherRepliesExpanded = !otherRepliesExpanded
+            lastRenderedRepliesKey = null
+            syncPanel1InPlace(engine.state.value)
+        }.apply {
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(32)
+            ).apply { topMargin = dp(5) }
+        }
+        body.addView(otherRepliesBtn)
+
+        val otherRepliesList = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            background = roundedBg(OverlayColors.BODY_BG, OverlayColors.TILE_BORDER, 1, 8)
+            setPadding(dp(5), dp(5), dp(5), dp(3))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply { topMargin = dp(4) }
         }
-        reportBox.addView(nickText)
-        reportBox.addView(idText)
-        reportBox.addView(msgText)
-        bodyContainer.addView(reportBox)
+        body.addView(otherRepliesList)
 
-        // ONLY two clean buttons: СЛЕДИТЬ & ПРОПУСТИТЬ
-        val btnRow = LinearLayout(this).apply {
+        scroll.addView(body)
+        root.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+
+        val footerRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            visibility = View.GONE
-            setPadding(0, dp(7), 0, 0)
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(3), 0, 0)
         }
-        val primaryBtn = createOverlayButton("СЛЕДИТЬ", "#FF14E0A3", "#FF05201A") {
-            val report = engine.state.value.primaryReport ?: return@createOverlayButton
-            when (report.status) {
-                ReportStatus.SP_SENT_QUICK_ACTIONS -> engine.completeActiveReport(report.queueId)
-                else -> engine.followReport(report.queueId)
-            }
+        val footerHint = TextView(this).apply {
+            text = "Угол — размер"
+            setTextColor(Color.parseColor("#8894A3B8"))
+            textSize = 8.5f
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
-        val secondaryBtn = createOverlayButton("ПРОПУСТИТЬ", "#FF3B1424", "#FFF43F5E") {
-            val report = engine.state.value.primaryReport ?: return@createOverlayButton
-            engine.skipReport(report.queueId)
-        }
-        btnRow.addView(primaryBtn, weightedLp(marginEndDp = 6))
-        btnRow.addView(secondaryBtn, weightedLp())
-        bodyContainer.addView(btnRow)
-
-        root.addView(bodyContainer)
+        val resizeGrip = resizeGripIcon()
+        footerRow.addView(footerHint)
+        footerRow.addView(resizeGrip, LinearLayout.LayoutParams(dp(24), dp(24)))
+        root.addView(footerRow)
 
         return Panel1Holder(
-            root = root,
-            title = title,
-            lockBtn = lockBtn,
-            scaleDownBtn = scaleDownBtn,
-            scaleUpBtn = scaleUpBtn,
-            zoneBtn = zoneBtn,
-            clickBtn = clickBtn,
-            collapseBtn = collapseBtn,
-            bodyContainer = bodyContainer,
-            statusText = statusText,
-            chatPromptBanner = chatPromptBanner,
-            chatPromptText = chatPromptText,
-            chatAutoClickBtn = chatAutoClickBtn,
-            reportBox = reportBox,
-            nickText = nickText,
-            idText = idText,
-            msgText = msgText,
-            waitingHint = waitingHint,
-            btnRow = btnRow,
-            primaryBtn = primaryBtn,
-            secondaryBtn = secondaryBtn
+            root, header, title, lockIcon, zoneIcon, clickIcon, mePill, admPill, collapseIcon,
+            scroll, statusText, chatPromptBanner, chatPromptText, chatAutoClickBtn, waitingHint,
+            reportBox, nickText, idText, msgText, btnRow, primaryBtn, secondaryBtn,
+            otherRepliesBtn, otherRepliesList, footerRow, resizeGrip
         )
+    }
+
+    private fun renderOtherRepliesIfNeeded(
+        holder: Panel1Holder,
+        presets: List<ReplyPreset>,
+        showSection: Boolean
+    ) {
+        holder.otherRepliesBtn.visibility = if (showSection) View.VISIBLE else View.GONE
+        if (!showSection) {
+            otherRepliesExpanded = false
+            holder.otherRepliesList.visibility = View.GONE
+            return
+        }
+        holder.otherRepliesBtn.text = if (otherRepliesExpanded) "СКРЫТЬ ОТВЕТЫ" else "ДРУГИЕ ОТВЕТЫ (${presets.size})"
+        holder.otherRepliesList.visibility = if (otherRepliesExpanded) View.VISIBLE else View.GONE
+        if (!otherRepliesExpanded) return
+
+        val key = presets.joinToString(";") { "${it.id}:${it.title}:${it.enterSpec}" }
+        if (key == lastRenderedRepliesKey) return
+        lastRenderedRepliesKey = key
+
+        holder.otherRepliesList.removeAllViews()
+        if (presets.isEmpty()) {
+            holder.otherRepliesList.addView(TextView(this).apply {
+                text = "Нет своих ответов. Добавьте в Настройках."
+                setTextColor(Color.parseColor(OverlayColors.MUTED_TEXT))
+                textSize = 9.5f
+                setPadding(dp(4), dp(4), dp(4), dp(4))
+            })
+        } else {
+            presets.forEach { preset ->
+                val label = if (preset.enterSpec) "${preset.title}  [SP]" else preset.title
+                val bg = if (preset.enterSpec) OverlayColors.EMERALD_BG else OverlayColors.TILE_BG
+                val stroke = if (preset.enterSpec) OverlayColors.EMERALD_STROKE else OverlayColors.TILE_BORDER
+                val fg = if (preset.enterSpec) OverlayColors.EMERALD_TEXT else OverlayColors.TILE_TEXT
+                val btn = hudButton(label, bg, stroke, fg, textSizeSp = 10f, heightDp = 32) {
+                    val report = engine.state.value.primaryReport ?: return@hudButton
+                    otherRepliesExpanded = false
+                    engine.sendCustomReply(preset.id, report.queueId)
+                }
+                holder.otherRepliesList.addView(
+                    btn,
+                    LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(32)).apply {
+                        bottomMargin = dp(3)
+                    }
+                )
+            }
+        }
     }
 
     private fun syncPanel1InPlace(state: SessionUiState) {
         if (isDraggingPanel1) return
         val p1 = state.settings.panel1Placement
-        val scale = p1.scale.coerceIn(0.75f, 1.65f)
         val report = state.primaryReport
         val pendingCount = state.pendingQueue.size
         val (sw, sh) = getScreenSize()
@@ -497,35 +640,53 @@ class BaranOverlayService : Service() {
             p1Holder = created
             p1Params = params
 
-            attachDragBehavior(
-                dragHandle = created.root,
+            val commitPos: (Int, Int) -> Unit = { newX, newY ->
+                val (curW, curH) = getScreenSize()
+                val vw = created.root.width.takeIf { it > 0 } ?: dp(270)
+                val vh = created.root.height.takeIf { it > 0 } ?: dp(140)
+                val (cx, cy) = clampPx(newX, newY, vw, vh, curW, curH, engine.state.value)
+                params.x = cx
+                params.y = cy
+                runCatching { windowManager.updateViewLayout(created.root, params) }
+                engine.updatePanel1Placement(
+                    engine.state.value.settings.panel1Placement.copy(
+                        x = cx.toFloat() / curW,
+                        y = cy.toFloat() / curH,
+                        width = (vw.toFloat() / curW).coerceIn(0.14f, 0.90f),
+                        height = (vh.toFloat() / curH).coerceIn(0.06f, 0.85f)
+                    )
+                )
+            }
+            attachOverlayDragBehavior(windowManager, created.root, created.header, params, { engine.state.value.settings.panel1Placement.locked }, { isDraggingPanel1 = it }, commitPos)
+            attachOverlayDragBehavior(windowManager, created.root, created.root, params, { engine.state.value.settings.panel1Placement.locked }, { isDraggingPanel1 = it }, commitPos)
+
+            attachOverlayResizeBehavior(
+                windowManager = windowManager,
+                windowRoot = created.root,
+                resizeHandle = created.resizeGrip,
                 params = params,
+                minWidthPx = dp(210),
+                maxWidthPx = { (getScreenSize().first * 0.94f).toInt() },
+                minHeightPx = dp(120),
+                maxHeightPx = { (getScreenSize().second * 0.86f).toInt() },
                 isLocked = { engine.state.value.settings.panel1Placement.locked },
-                onDragStateChange = { isDraggingPanel1 = it },
-                onPositionCommitted = { newX, newY ->
-                    val (curW, curH) = getScreenSize()
-                    val vw = created.root.width.takeIf { it > 0 } ?: dp(260)
-                    val vh = created.root.height.takeIf { it > 0 } ?: dp(140)
-                    val safe = if (engine.state.value.settings.scanFullScreen) {
-                        Triple(
-                            newX.coerceIn(0, (curW - vw).coerceAtLeast(0)),
-                            newY.coerceIn(0, (curH - vh).coerceAtLeast(0)),
-                            false
-                        )
-                    } else {
-                        DetectionZoneGeometry.clampPixelsOutsideZone(
-                            newX, newY, vw, vh, curW, curH, engine.state.value.settings.detectionZone
-                        )
+                onResizeStateChange = { isDraggingPanel1 = it },
+                onResizeStart = {
+                    val slp = created.scroll.layoutParams as LinearLayout.LayoutParams
+                    if (slp.height != 0 || slp.weight != 1f) {
+                        slp.height = 0
+                        slp.weight = 1f
+                        created.scroll.layoutParams = slp
                     }
-                    params.x = safe.first
-                    params.y = safe.second
-                    runCatching { windowManager.updateViewLayout(created.root, params) }
+                },
+                onSizeCommitted = { wPx, hPx ->
+                    val (curW, curH) = getScreenSize()
                     engine.updatePanel1Placement(
                         engine.state.value.settings.panel1Placement.copy(
-                            x = safe.first.toFloat() / curW,
-                            y = safe.second.toFloat() / curH,
-                            width = (vw.toFloat() / curW).coerceIn(0.14f, 0.85f),
-                            height = (vh.toFloat() / curH).coerceIn(0.06f, 0.65f)
+                            widthDp = pxToDp(wPx).coerceIn(210, 680),
+                            heightDp = pxToDp(hPx).coerceIn(120, 620),
+                            width = (wPx.toFloat() / curW).coerceIn(0.14f, 0.90f),
+                            height = (hPx.toFloat() / curH).coerceIn(0.06f, 0.85f)
                         )
                     )
                 }
@@ -534,47 +695,58 @@ class BaranOverlayService : Service() {
         }
 
         val params = p1Params ?: return
-
-        // Update UI IN-PLACE (zero flashing / zero removeView!)
         val collapsed = p1.collapsed
+
         holder.root.background = roundedBg(
-            "#EE13182B",
-            if (p1.locked) "#FFF59E0B" else if (report != null) "#FF8B5CF6" else "#FF313D66",
+            OverlayColors.PANEL_BG,
+            when {
+                p1.locked -> OverlayColors.PANEL_BORDER_LOCKED
+                report != null -> OverlayColors.PANEL_BORDER_REPORT
+                else -> OverlayColors.PANEL_BORDER
+            },
             strokeDp = 2,
-            radiusDp = 16
+            radiusDp = 12
         )
 
         holder.title.text = when {
             collapsed && pendingCount > 0 -> "BARAN ($pendingCount)"
             collapsed -> "BARAN"
-            pendingCount > 1 -> "BARAN TOOLS • +$pendingCount"
-            else -> "BARAN TOOLS"
+            pendingCount > 1 -> "BARAN +$pendingCount"
+            else -> "BARAN"
         }
-        holder.lockBtn.text = if (p1.locked) "🔒" else "🔓"
-        holder.lockBtn.visibility = if (collapsed) View.GONE else View.VISIBLE
-        holder.scaleDownBtn.visibility = if (collapsed) View.GONE else View.VISIBLE
-        holder.scaleUpBtn.visibility = if (collapsed) View.GONE else View.VISIBLE
-        holder.zoneBtn.visibility = if (collapsed) View.GONE else View.VISIBLE
-        holder.clickBtn.visibility = if (collapsed) View.GONE else View.VISIBLE
-        holder.clickBtn.background = roundedBg(
-            if (state.settings.autoClickEnabled) "#FF0B2D26" else "#FF221A40",
-            if (state.settings.autoClickEnabled) "#FF14E0A3" else "#FFA78BFA",
-            1, 6
-        )
-        holder.collapseBtn.text = if (collapsed) "▸" else "▾"
 
-        holder.bodyContainer.visibility = if (collapsed) View.GONE else View.VISIBLE
+        holder.mePill.background = roundedBg(
+            if (state.settings.mePanelVisible) OverlayColors.CYAN_BG else OverlayColors.TILE_BG,
+            if (state.settings.mePanelVisible) OverlayColors.CYAN_STROKE else OverlayColors.TILE_BORDER,
+            1, 7
+        )
+        holder.admPill.background = roundedBg(
+            if (state.settings.adminPanelVisible) OverlayColors.AMBER_BG else OverlayColors.TILE_BG,
+            if (state.settings.adminPanelVisible) OverlayColors.AMBER_STROKE else OverlayColors.TILE_BORDER,
+            1, 7
+        )
+
+        holder.lockIcon.setImageResource(if (p1.locked) R.drawable.ic_ov_lock else R.drawable.ic_ov_unlock)
+        holder.lockIcon.setColorFilter(Color.parseColor(if (p1.locked) OverlayColors.AMBER_TEXT else OverlayColors.TILE_TEXT))
+        holder.lockIcon.visibility = if (collapsed) View.GONE else View.VISIBLE
+        holder.zoneIcon.visibility = if (collapsed) View.GONE else View.VISIBLE
+        holder.clickIcon.visibility = if (collapsed) View.GONE else View.VISIBLE
+        holder.clickIcon.background = roundedBg(
+            if (state.settings.autoClickEnabled) OverlayColors.EMERALD_BG else OverlayColors.PURPLE_BG,
+            if (state.settings.autoClickEnabled) OverlayColors.EMERALD_STROKE else OverlayColors.PURPLE_STROKE,
+            1, 7
+        )
+        holder.clickIcon.setColorFilter(
+            Color.parseColor(if (state.settings.autoClickEnabled) OverlayColors.EMERALD_TEXT else OverlayColors.PURPLE_TEXT)
+        )
+        holder.collapseIcon.setImageResource(if (collapsed) R.drawable.ic_ov_expand else R.drawable.ic_ov_collapse)
+
+        holder.scroll.visibility = if (collapsed) View.GONE else View.VISIBLE
+        holder.footerRow.visibility = if (collapsed) View.GONE else View.VISIBLE
 
         if (!collapsed) {
-            // Scale text & controls cleanly right on the overlay
-            holder.nickText.textSize = 13f * scale
-            holder.idText.textSize = 12f * scale
-            holder.msgText.textSize = 12f * scale
-            holder.primaryBtn.textSize = (11f * scale).coerceAtMost(15f)
-            holder.secondaryBtn.textSize = (11f * scale).coerceAtMost(15f)
-
-            val showPrompt = state.chatPromptMessage != null && report != null &&
-                report.status != ReportStatus.SP_SENT_QUICK_ACTIONS
+            val showPrompt = state.chatPromptMessage != null && !state.chatInputActive &&
+                (report == null || report.status != ReportStatus.SP_SENT_QUICK_ACTIONS)
             holder.chatPromptBanner.visibility = if (showPrompt) View.VISIBLE else View.GONE
             if (showPrompt) {
                 holder.chatPromptText.text = state.chatPromptMessage
@@ -583,10 +755,11 @@ class BaranOverlayService : Service() {
 
             if (report == null) {
                 holder.statusText.text = "ОЖИДАНИЕ РЕПОРТОВ"
-                holder.statusText.setTextColor(Color.parseColor("#FF7F8DB2"))
+                holder.statusText.setTextColor(Color.parseColor(OverlayColors.MUTED_TEXT))
                 holder.waitingHint.visibility = View.VISIBLE
                 holder.reportBox.visibility = View.GONE
                 holder.btnRow.visibility = View.GONE
+                renderOtherRepliesIfNeeded(holder, state.settings.replyPresets, showSection = false)
             } else {
                 holder.waitingHint.visibility = View.GONE
                 holder.reportBox.visibility = View.VISIBLE
@@ -594,11 +767,13 @@ class BaranOverlayService : Service() {
 
                 holder.statusText.text = report.status.labelRu.uppercase()
                 holder.statusText.setTextColor(
-                    when (report.status) {
-                        ReportStatus.PENDING -> Color.parseColor("#FFA78BFA")
-                        ReportStatus.SP_SENT_QUICK_ACTIONS -> Color.parseColor("#FF14E0A3")
-                        else -> Color.parseColor("#FFFCD34D")
-                    }
+                    Color.parseColor(
+                        when (report.status) {
+                            ReportStatus.PENDING -> OverlayColors.PURPLE_TEXT
+                            ReportStatus.SP_SENT_QUICK_ACTIONS -> OverlayColors.EMERALD_TEXT
+                            else -> OverlayColors.AMBER_TEXT
+                        }
+                    )
                 )
                 holder.nickText.text = report.nick
                 holder.idText.text = "ID: ${report.playerId}"
@@ -606,294 +781,59 @@ class BaranOverlayService : Service() {
 
                 if (report.status == ReportStatus.SP_SENT_QUICK_ACTIONS) {
                     holder.primaryBtn.text = "ЗАВЕРШИТЬ"
-                    holder.primaryBtn.background = roundedBg("#FF1C2340", "#FF14E0A3", 1, 10)
-                    holder.primaryBtn.setTextColor(Color.parseColor("#FF14E0A3"))
+                    holder.primaryBtn.background = roundedBg(OverlayColors.EMERALD_BG, OverlayColors.EMERALD_STROKE, 1, 8)
+                    holder.primaryBtn.setTextColor(Color.parseColor(OverlayColors.EMERALD_TEXT))
                     holder.secondaryBtn.visibility = View.GONE
+                    renderOtherRepliesIfNeeded(holder, state.settings.replyPresets, showSection = false)
                 } else {
                     holder.primaryBtn.text = "СЛЕДИТЬ"
-                    holder.primaryBtn.background = roundedBg("#FF14E0A3", "#33FFFFFF", 1, 10)
-                    holder.primaryBtn.setTextColor(Color.parseColor("#FF05201A"))
+                    holder.primaryBtn.background = roundedBg(OverlayColors.EMERALD_SOLID, OverlayColors.EMERALD_STROKE, 1, 8)
+                    holder.primaryBtn.setTextColor(Color.parseColor(OverlayColors.ON_EMERALD))
                     holder.secondaryBtn.text = "ПРОПУСТИТЬ"
                     holder.secondaryBtn.visibility = View.VISIBLE
+                    renderOtherRepliesIfNeeded(holder, state.settings.replyPresets, showSection = true)
                 }
             }
         }
 
-        // Only update WindowManager layout if dimensions or coordinates actually changed
         val targetWidth = if (collapsed) {
             WindowManager.LayoutParams.WRAP_CONTENT
         } else {
-            (dp(278) * scale).toInt().coerceIn(dp(210), (sw * 0.94f).toInt())
+            dp((p1.widthDp.takeIf { it > 0 } ?: 292).coerceIn(210, 680)).coerceAtMost((sw * 0.94f).toInt())
         }
-        val estW = if (collapsed) dp(128) else targetWidth
-        val estH = if (collapsed) dp(42) else (dp(186) * scale).toInt()
-        val clamped = if (state.settings.scanFullScreen) {
-            Triple(
-                (p1.x * sw).toInt().coerceIn(0, (sw - estW).coerceAtLeast(0)),
-                (p1.y * sh).toInt().coerceIn(0, (sh - estH).coerceAtLeast(0)),
-                false
-            )
+        val targetHeight = if (collapsed || p1.heightDp <= 0) {
+            WindowManager.LayoutParams.WRAP_CONTENT
         } else {
-            DetectionZoneGeometry.clampPixelsOutsideZone(
-                (p1.x * sw).toInt(), (p1.y * sh).toInt(), estW, estH, sw, sh, state.settings.detectionZone
-            )
+            dp(p1.heightDp.coerceIn(120, 620)).coerceAtMost((sh * 0.86f).toInt())
         }
+        val estW = if (collapsed) dp(180) else targetWidth
+        val estH = if (collapsed) dp(42) else if (targetHeight > 0) targetHeight else dp(180)
+        val (cx, cy) = clampPx((p1.x * sw).toInt(), (p1.y * sh).toInt(), estW, estH, sw, sh, state)
 
-        if (params.width != targetWidth || abs(params.x - clamped.first) > 1 || abs(params.y - clamped.second) > 1) {
+        if (params.width != targetWidth || params.height != targetHeight || abs(params.x - cx) > 1 || abs(params.y - cy) > 1) {
             params.width = targetWidth
-            params.x = clamped.first
-            params.y = clamped.second
-            runCatching { windowManager.updateViewLayout(holder.root, params) }
-        }
-    }
-
-    // ---- Persistent Zero-Flicker Panel 2 (Quick Actions with /spoff) ----
-
-    private class Panel2Holder(
-        val root: LinearLayout,
-        val lockBtn: TextView,
-        val nickText: TextView,
-        val idText: TextView,
-        val chatPromptText: TextView,
-        val slapBtn: Button,
-        val spawnBtn: Button,
-        val spoffBtn: Button
-    )
-
-    @SuppressLint("ClickableViewAccessibility")
-    private fun createPanel2Holder(): Panel2Holder {
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = roundedBg("#EE13182B", "#FF22D3EE", strokeDp = 2, radiusDp = 16)
-            setPadding(dp(10), dp(8), dp(10), dp(8))
-        }
-        val header = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        header.addView(TextView(this).apply {
-            text = "ДЕЙСТВИЯ"
-            setTextColor(Color.parseColor("#FF22D3EE"))
-            textSize = 11f
-            typeface = Typeface.DEFAULT_BOLD
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        })
-        val lockBtn = miniChip("🔓", "#FF1C2340", "#FFBCC6E0") { engine.togglePanel2Locked() }
-        header.addView(lockBtn)
-        root.addView(header)
-
-        val nickText = TextView(this).apply {
-            setTextColor(Color.parseColor("#FFF4F7FF"))
-            textSize = 12f
-            typeface = Typeface.DEFAULT_BOLD
-            setPadding(0, dp(3), 0, 0)
-        }
-        val idText = TextView(this).apply {
-            setTextColor(Color.parseColor("#FFA78BFA"))
-            textSize = 11f
-            typeface = Typeface.MONOSPACE
-            setPadding(0, dp(1), 0, dp(6))
-        }
-        val chatPromptText = TextView(this).apply {
-            text = "Открой чат"
-            setTextColor(Color.parseColor("#FFFCD34D"))
-            textSize = 10f
-            typeface = Typeface.DEFAULT_BOLD
-            background = roundedBg("#FF2A1806", "#FFF59E0B", 1, 6)
-            setPadding(dp(6), dp(3), dp(6), dp(3))
-            visibility = View.GONE
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(5) }
-        }
-        val slapBtn = createOverlayButton("SLAP", "#FFF43F5E", "#FFFFFFFF") { engine.triggerSlap() }
-        val spawnBtn = createOverlayButton("SPAWN", "#FF14E0A3", "#FF05201A") { engine.triggerSpawn() }
-        val spoffBtn = createOverlayButton("/spoff (выход)", "#FF3B1424", "#FFFCD34D") { engine.triggerSpoff() }
-
-        root.addView(nickText)
-        root.addView(idText)
-        root.addView(chatPromptText)
-        root.addView(slapBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(40)).apply { bottomMargin = dp(5) })
-        root.addView(spawnBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(40)).apply { bottomMargin = dp(5) })
-        root.addView(spoffBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(40)))
-
-        return Panel2Holder(root, lockBtn, nickText, idText, chatPromptText, slapBtn, spawnBtn, spoffBtn)
-    }
-
-    private fun syncPanel2InPlace(state: SessionUiState) {
-        if (isDraggingPanel2) return
-        val target = state.panel2Report
-        if (target == null) {
-            p2Holder?.root?.visibility = View.GONE
-            return
-        }
-
-        val p2 = state.settings.panel2Placement
-        val (sw, sh) = getScreenSize()
-        val widthPx = dp(170).coerceAtMost((sw * 0.48f).toInt())
-
-        val holder = p2Holder ?: createPanel2Holder().also { created ->
-            val params = WindowManager.LayoutParams(
-                widthPx,
-                WindowManager.LayoutParams.WRAP_CONTENT,
-                overlayType(),
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-                PixelFormat.TRANSLUCENT
-            ).apply { gravity = Gravity.TOP or Gravity.START }
-            p2Holder = created
-            p2Params = params
-
-            attachDragBehavior(
-                dragHandle = created.root,
-                params = params,
-                isLocked = { engine.state.value.settings.panel2Placement.locked },
-                onDragStateChange = { isDraggingPanel2 = it },
-                onPositionCommitted = { newX, newY ->
-                    val (curW, curH) = getScreenSize()
-                    val vw = created.root.width.takeIf { it > 0 } ?: widthPx
-                    val vh = created.root.height.takeIf { it > 0 } ?: dp(210)
-                    val safe = if (engine.state.value.settings.scanFullScreen) {
-                        Triple(
-                            newX.coerceIn(0, (curW - vw).coerceAtLeast(0)),
-                            newY.coerceIn(0, (curH - vh).coerceAtLeast(0)),
-                            false
-                        )
-                    } else {
-                        DetectionZoneGeometry.clampPixelsOutsideZone(
-                            newX, newY, vw, vh, curW, curH, engine.state.value.settings.detectionZone
-                        )
-                    }
-                    params.x = safe.first
-                    params.y = safe.second
-                    runCatching { windowManager.updateViewLayout(created.root, params) }
-                    engine.updatePanel2Placement(
-                        engine.state.value.settings.panel2Placement.copy(
-                            x = safe.first.toFloat() / curW,
-                            y = safe.second.toFloat() / curH,
-                            width = (vw.toFloat() / curW).coerceIn(0.14f, 0.85f),
-                            height = (vh.toFloat() / curH).coerceIn(0.06f, 0.65f)
-                        )
-                    )
-                }
-            )
-            runCatching { windowManager.addView(created.root, params) }
-        }
-
-        holder.root.visibility = View.VISIBLE
-        holder.root.background = roundedBg("#EE13182B", if (p2.locked) "#FFF59E0B" else "#FF22D3EE", strokeDp = 2, radiusDp = 16)
-        holder.lockBtn.text = if (p2.locked) "🔒" else "🔓"
-        holder.nickText.text = target.nick
-        holder.idText.text = "ID: ${target.playerId}"
-        holder.slapBtn.text = "SLAP /${target.playerId}"
-        holder.spawnBtn.text = "SPAWN /${target.playerId}"
-        holder.spoffBtn.text = "/spoff"
-
-        val waitingChat = state.pendingQuickCommand != null && !state.chatInputActive
-        holder.chatPromptText.visibility = if (waitingChat) View.VISIBLE else View.GONE
-
-        val params = p2Params ?: return
-        val clamped = if (state.settings.scanFullScreen) {
-            Triple(
-                (p2.x * sw).toInt().coerceIn(0, (sw - widthPx).coerceAtLeast(0)),
-                (p2.y * sh).toInt().coerceIn(0, (sh - dp(215)).coerceAtLeast(0)),
-                false
-            )
-        } else {
-            DetectionZoneGeometry.clampPixelsOutsideZone(
-                (p2.x * sw).toInt(), (p2.y * sh).toInt(), widthPx, dp(215), sw, sh, state.settings.detectionZone
-            )
-        }
-
-        if (params.width != widthPx || abs(params.x - clamped.first) > 1 || abs(params.y - clamped.second) > 1) {
-            params.width = widthPx
-            params.x = clamped.first
-            params.y = clamped.second
-            runCatching { windowManager.updateViewLayout(holder.root, params) }
-        }
-    }
-
-    private fun miniChip(label: String, bgHex: String, textHex: String, onClick: () -> Unit): TextView {
-        return TextView(this).apply {
-            text = label
-            setTextColor(Color.parseColor(textHex))
-            textSize = 10f
-            typeface = Typeface.DEFAULT_BOLD
-            background = roundedBg(bgHex, "#FF46568E", 1, 6)
-            setPadding(dp(6), dp(4), dp(6), dp(4))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { marginStart = dp(4) }
-            setOnClickListener { onClick() }
-        }
-    }
-
-    private fun createOverlayButton(
-        label: String,
-        bgHex: String,
-        textHex: String,
-        onClick: () -> Unit
-    ): Button {
-        return Button(this).apply {
-            text = label
-            isAllCaps = false
-            textSize = 11f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.parseColor(textHex))
-            background = roundedBg(bgHex, "#33FFFFFF", 1, 10)
-            minimumHeight = dp(40)
-            setPadding(dp(8), dp(4), dp(8), dp(4))
-            setOnClickListener { onClick() }
-        }
-    }
-
-    private fun weightedLp(marginEndDp: Int = 0): LinearLayout.LayoutParams {
-        return LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginEnd = dp(marginEndDp) }
-    }
-
-    @SuppressLint("ClickableViewAccessibility")
-    private fun attachDragBehavior(
-        dragHandle: View,
-        params: WindowManager.LayoutParams,
-        isLocked: () -> Boolean,
-        onDragStateChange: (Boolean) -> Unit,
-        onPositionCommitted: (Int, Int) -> Unit
-    ) {
-        var initialX = 0
-        var initialY = 0
-        var initialTouchX = 0f
-        var initialTouchY = 0f
-        var moved = false
-
-        dragHandle.setOnTouchListener { _, event ->
-            if (isLocked()) return@setOnTouchListener false
-            when (event.action) {
-                MotionEvent.ACTION_DOWN -> {
-                    initialX = params.x
-                    initialY = params.y
-                    initialTouchX = event.rawX
-                    initialTouchY = event.rawY
-                    moved = false
-                    onDragStateChange(true)
-                    true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    val dx = (event.rawX - initialTouchX).toInt()
-                    val dy = (event.rawY - initialTouchY).toInt()
-                    if (abs(dx) > 6 || abs(dy) > 6) moved = true
-                    params.x = initialX + dx
-                    params.y = initialY + dy
-                    runCatching { windowManager.updateViewLayout(dragHandle, params) }
-                    true
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    onDragStateChange(false)
-                    if (moved) onPositionCommitted(params.x, params.y)
-                    moved
-                }
-                else -> false
+            params.height = targetHeight
+            params.x = cx
+            params.y = cy
+            val slp = holder.scroll.layoutParams as LinearLayout.LayoutParams
+            if (targetHeight == WindowManager.LayoutParams.WRAP_CONTENT) {
+                slp.height = LinearLayout.LayoutParams.WRAP_CONTENT
+                slp.weight = 0f
+            } else {
+                slp.height = 0
+                slp.weight = 1f
             }
+            holder.scroll.layoutParams = slp
+            runCatching { windowManager.updateViewLayout(holder.root, params) }
+        }
+    }
+
+    private fun clampPx(xPx: Int, yPx: Int, wPx: Int, hPx: Int, sw: Int, sh: Int, state: SessionUiState): Pair<Int, Int> {
+        return if (state.settings.scanFullScreen) {
+            xPx.coerceIn(0, (sw - wPx).coerceAtLeast(0)) to yPx.coerceIn(0, (sh - hPx).coerceAtLeast(0))
+        } else {
+            val res = DetectionZoneGeometry.clampPixelsOutsideZone(xPx, yPx, wPx, hPx, sw, sh, state.settings.detectionZone)
+            res.first to res.second
         }
     }
 
@@ -910,26 +850,11 @@ class BaranOverlayService : Service() {
         }
     }
 
-    private fun dp(value: Int): Int = TypedValue.applyDimension(
-        TypedValue.COMPLEX_UNIT_DIP,
-        value.toFloat(),
-        resources.displayMetrics
-    ).toInt()
-
     private fun overlayType(): Int = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
         WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
     } else {
         @Suppress("DEPRECATION")
         WindowManager.LayoutParams.TYPE_PHONE
-    }
-
-    private fun roundedBg(fillHex: String, strokeHex: String, strokeDp: Int = 1, radiusDp: Int = 14): GradientDrawable {
-        return GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(radiusDp).toFloat()
-            setColor(Color.parseColor(fillHex))
-            if (strokeDp > 0) setStroke(dp(strokeDp), Color.parseColor(strokeHex))
-        }
     }
 
     private fun removeViewSafely(view: View?) {

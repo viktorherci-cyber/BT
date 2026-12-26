@@ -51,7 +51,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import com.example.data.BaranSettings
+import com.example.data.PunishmentType
 import com.example.data.ReportHistoryEntity
 import com.example.data.ReportStatus
 import com.example.data.SessionUiState
@@ -71,6 +74,7 @@ import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ObsidianSurfaceHigh
 import com.example.ui.theme.OnAmber
 import com.example.ui.theme.SignalCrimson
+import com.example.ui.theme.SignalCrimsonContainer
 import com.example.ui.theme.SignalCyan
 import com.example.ui.theme.SignalEmerald
 import com.example.ui.theme.SignalEmeraldContainer
@@ -80,10 +84,13 @@ fun SettingsScreen(
     state: SessionUiState,
     history: List<ReportHistoryEntity>,
     onUpdateSettings: ((BaranSettings) -> BaranSettings) -> Unit,
+    onSetMyPlayerId: (String) -> Unit,
     onSelectPreset: (String) -> Unit,
     onAddPreset: (title: String, text: String, enterSpec: Boolean) -> Unit,
     onTogglePresetSpec: (presetId: String, enterSpec: Boolean) -> Unit,
     onDeletePreset: (String) -> Unit,
+    onAddPunishmentTemplate: (type: PunishmentType, durationText: String, reason: String) -> Unit,
+    onDeletePunishmentTemplate: (String) -> Unit,
     onTestReportLine: (String) -> Unit,
     onOpenAutoClickSetup: () -> Unit,
     onResetLayout: () -> Unit,
@@ -94,6 +101,9 @@ fun SettingsScreen(
     var newTitle by remember { mutableStateOf("") }
     var newText by remember { mutableStateOf("") }
     var newEnterSpec by remember { mutableStateOf(true) }
+    var selectedPunishType by remember { mutableStateOf(PunishmentType.MUTE) }
+    var punishDuration by remember { mutableStateOf("") }
+    var punishReason by remember { mutableStateOf("") }
     var testLine by remember { mutableStateOf("") }
 
     LazyColumn(
@@ -258,6 +268,177 @@ fun SettingsScreen(
                                 colors = CheckboxDefaults.colors(checkedColor = SignalEmerald, checkmarkColor = ObsidianBg)
                             )
                             Text("Заходить в спек (/sp)", color = InkSecondary, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2.5 My ID for ME panel
+        item {
+            SectionHeader(
+                title = "Мой ID (панель ME)",
+                subtitle = "Используется для кнопок SLAP, SPAWN, HP и ARM в панели ME"
+            )
+        }
+        item {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = ObsidianSurface,
+                border = BorderStroke(1.dp, ObsidianBorder)
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = s.myPlayerId,
+                        onValueChange = onSetMyPlayerId,
+                        label = { Text("Мой игровой ID (только цифры)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth().testTag("my_player_id_input"),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = SignalCyan,
+                            unfocusedBorderColor = ObsidianBorder,
+                            focusedTextColor = InkPrimary,
+                            unfocusedTextColor = InkPrimary
+                        )
+                    )
+                }
+            }
+        }
+
+        // 2.6 Custom Punishment Templates (EMPTY BY DEFAULT!)
+        item {
+            SectionHeader(
+                title = "Шаблоны наказаний",
+                subtitle = "Показываются в кнопке «НАКАЗАТЬ» при слежке (пусто по умолчанию)"
+            )
+        }
+        item {
+            Surface(
+                modifier = Modifier.fillMaxWidth().animateContentSize(),
+                shape = RoundedCornerShape(18.dp),
+                color = ObsidianSurface,
+                border = BorderStroke(1.dp, SignalCrimson.copy(alpha = 0.4f))
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        PunishmentType.entries.forEach { type ->
+                            val selected = selectedPunishType == type
+                            Button(
+                                onClick = { selectedPunishType = type },
+                                modifier = Modifier.weight(1f).height(40.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 4.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (selected) SignalCrimson else ObsidianSurfaceHigh,
+                                    contentColor = if (selected) ObsidianBg else InkSecondary
+                                )
+                            ) {
+                                Text(type.label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+
+                    if (selectedPunishType.requiresDuration) {
+                        OutlinedTextField(
+                            value = punishDuration,
+                            onValueChange = { punishDuration = it.filter { ch -> ch.isDigit() }.take(4) },
+                            label = {
+                                Text(
+                                    if (selectedPunishType == PunishmentType.BAN) "Срок (дней)"
+                                    else "Срок (минут)"
+                                )
+                            },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.fillMaxWidth().testTag("punish_duration_input"),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = SignalCrimson,
+                                unfocusedBorderColor = ObsidianBorder,
+                                focusedTextColor = InkPrimary,
+                                unfocusedTextColor = InkPrimary
+                            )
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = punishReason,
+                        onValueChange = { punishReason = it },
+                        label = { Text("Причина (например: 2.1 ОП)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("punish_reason_input"),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = SignalCrimson,
+                            unfocusedBorderColor = ObsidianBorder,
+                            focusedTextColor = InkPrimary,
+                            unfocusedTextColor = InkPrimary
+                        )
+                    )
+
+                    val previewCmd = when {
+                        selectedPunishType == PunishmentType.WARN ->
+                            "/warn 40 ${punishReason.ifBlank { "Причина" }}"
+                        selectedPunishType == PunishmentType.BAN ->
+                            "/ban 40 ${punishDuration.ifBlank { "7" }} ${punishReason.ifBlank { "Причина" }}"
+                        else ->
+                            "${selectedPunishType.commandPrefix} 40 ${punishDuration.ifBlank { "25" }} ${punishReason.ifBlank { "2.1 ОП" }}"
+                    }
+                    Text(
+                        text = "Пример: $previewCmd",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = InkMuted
+                    )
+
+                    val canAdd = punishReason.isNotBlank() &&
+                        (!selectedPunishType.requiresDuration || (punishDuration.toIntOrNull() ?: 0) > 0)
+                    Button(
+                        onClick = {
+                            onAddPunishmentTemplate(selectedPunishType, punishDuration, punishReason)
+                            punishDuration = ""
+                            punishReason = ""
+                        },
+                        enabled = canAdd,
+                        modifier = Modifier.fillMaxWidth().height(46.dp).testTag("add_punish_template_button"),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = SignalCrimsonContainer,
+                            contentColor = SignalCrimson
+                        )
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Добавить шаблон ${selectedPunishType.label}", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        if (s.punishmentTemplates.isNotEmpty()) {
+            items(s.punishmentTemplates, key = { "pun_${it.id}" }) { tpl ->
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    color = ObsidianSurface,
+                    border = BorderStroke(1.dp, ObsidianBorder)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        StatusPill(tpl.type.label, SignalCrimson, SignalCrimsonContainer)
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(tpl.displayLabel(), color = InkPrimary, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall)
+                            Text(tpl.buildCommand(40), color = InkMuted, style = MaterialTheme.typography.labelSmall)
+                        }
+                        IconButton(onClick = { onDeletePunishmentTemplate(tpl.id) }) {
+                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Удалить", tint = SignalCrimson)
                         }
                     }
                 }

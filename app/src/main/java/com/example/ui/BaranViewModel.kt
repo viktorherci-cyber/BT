@@ -242,8 +242,16 @@ class BaranViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun followReport(queueId: String? = null) = engine.followReport(queueId)
+    fun sendCustomReply(presetId: String, queueId: String? = null) {
+        engine.sendCustomReply(presetId, queueId)
+        if (!sessionState.value.chatInputActive) showMessage("Открой чат для отправки ответа")
+    }
     fun skipReport(queueId: String? = null) = engine.skipReport(queueId)
     fun completeActiveReport(queueId: String? = null) = engine.completeActiveReport(queueId)
+
+    fun toggleMePanel() = engine.toggleMePanelVisible()
+    fun toggleAdminPanel() = engine.toggleAdminPanelVisible()
+    fun setMyPlayerId(id: String) = engine.setMyPlayerId(id)
 
     fun triggerSlap() {
         val cmd = engine.triggerSlap() ?: return
@@ -255,9 +263,44 @@ class BaranViewModel(application: Application) : AndroidViewModel(application) {
         if (!sessionState.value.chatInputActive) showMessage("Открой чат для $cmd")
     }
 
+    fun triggerActivePunishments() {
+        val cmd = engine.triggerActivePunishments() ?: return
+        if (!sessionState.value.chatInputActive) showMessage("Открой чат для $cmd")
+    }
+
+    fun triggerGotoTarget() {
+        val cmds = engine.triggerGotoTarget() ?: return
+        if (!sessionState.value.chatInputActive) showMessage("Открой чат для ${cmds.first()}")
+    }
+
+    fun triggerUnjail() {
+        val cmd = engine.triggerUnjail() ?: return
+        if (!sessionState.value.chatInputActive) showMessage("Открой чат для $cmd")
+    }
+
+    fun triggerUnmute() {
+        val cmd = engine.triggerUnmute() ?: return
+        if (!sessionState.value.chatInputActive) showMessage("Открой чат для $cmd")
+    }
+
     fun triggerSpoff() {
         val cmd = engine.triggerSpoff() ?: return
         if (!sessionState.value.chatInputActive) showMessage("Открой чат для $cmd")
+    }
+
+    fun triggerPunishment(template: com.example.data.PunishmentTemplate) {
+        val cmd = engine.triggerPunishment(template) ?: return
+        if (!sessionState.value.chatInputActive) showMessage("Открой чат для $cmd")
+    }
+
+    fun sendQuickCommand(
+        command: String,
+        type: com.example.data.CommandType,
+        playerId: Int? = null,
+        openSpecPlayerId: Int? = null
+    ) {
+        engine.sendQuickCommand(command, type, playerId, openSpecPlayerId)
+        if (!sessionState.value.chatInputActive) showMessage("Открой чат для $command")
     }
 
     fun addReplyPreset(title: String, text: String, enterSpec: Boolean) {
@@ -272,6 +315,17 @@ class BaranViewModel(application: Application) : AndroidViewModel(application) {
     fun selectReplyPreset(presetId: String) = engine.selectReplyPreset(presetId)
     fun toggleReplyPresetSpec(presetId: String, enterSpec: Boolean) = engine.updateReplyPresetSpec(presetId, enterSpec)
     fun deleteReplyPreset(presetId: String) = engine.deleteReplyPreset(presetId)
+
+    fun addPunishmentTemplate(type: com.example.data.PunishmentType, durationText: String, reason: String) {
+        val created = engine.addPunishmentTemplate(type, durationText, reason)
+        if (created != null) {
+            showMessage("Шаблон добавлен: ${type.label} (${created.displayLabel()})")
+        } else {
+            showMessage(if (type.requiresDuration) "Укажите срок и причину" else "Укажите причину")
+        }
+    }
+
+    fun deletePunishmentTemplate(id: String) = engine.deletePunishmentTemplate(id)
 
     fun resetLayout() {
         engine.resetLayout()

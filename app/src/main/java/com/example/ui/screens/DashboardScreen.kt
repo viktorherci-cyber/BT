@@ -81,17 +81,25 @@ fun DashboardScreen(
     onShowKeyboardPicker: () -> Unit,
     onOpenZoneSelector: () -> Unit,
     onOpenAutoClickSetup: () -> Unit,
+    onToggleMePanel: () -> Unit,
+    onToggleAdminPanel: () -> Unit,
     onUpdateSettings: ((BaranSettings) -> BaranSettings) -> Unit,
     onFollowActive: () -> Unit,
+    onSendCustomReply: (String) -> Unit,
     onSkipActive: () -> Unit,
     onCompleteActive: () -> Unit,
     onSlap: () -> Unit,
     onSpawn: () -> Unit,
+    onActivePunishments: () -> Unit,
+    onGotoTarget: () -> Unit,
+    onUnjail: () -> Unit,
+    onUnmute: () -> Unit,
     onSpoff: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val active = state.primaryReport
-    val spectating = state.panel2Report
+    val spectatingId = state.activeSpecPlayerId
+    val spectatingNick = state.activeSpecNick
     val s = state.settings
 
     LazyColumn(
@@ -207,6 +215,58 @@ fun DashboardScreen(
             }
         }
 
+        // Extra floating HUD panels: ME & АДМИН
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onToggleMePanel,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp)
+                        .testTag("toggle_me_panel_button"),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        if (s.mePanelVisible) SignalCyan else ObsidianBorder
+                    ),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = if (s.mePanelVisible) SignalCyanContainer else ObsidianSurface,
+                        contentColor = if (s.mePanelVisible) SignalCyan else InkSecondary
+                    )
+                ) {
+                    Text(
+                        if (s.mePanelVisible) "Панель ME: ВКЛ" else "Панель ME: ВЫКЛ",
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = onToggleAdminPanel,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp)
+                        .testTag("toggle_admin_panel_button"),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        if (s.adminPanelVisible) AmberBright else ObsidianBorder
+                    ),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = if (s.adminPanelVisible) AmberContainer else ObsidianSurface,
+                        contentColor = if (s.adminPanelVisible) AmberBright else InkSecondary
+                    )
+                ) {
+                    Text(
+                        if (s.adminPanelVisible) "Панель АДМИН: ВКЛ" else "Панель АДМИН: ВЫКЛ",
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+
         // Quick switches
         item {
             Surface(
@@ -256,11 +316,11 @@ fun DashboardScreen(
             }
         }
 
-        // Active Report / Quick Actions preview (only СЛЕДИТЬ & ПРОПУСТИТЬ)
-        if (active != null || spectating != null) {
+        // Active Report / Spec Actions preview
+        if (active != null || spectatingId != null) {
             item {
-                val report = spectating ?: active!!
-                val (badgeColor, badgeBg) = statusColors(report.status)
+                val reportStatus = active?.status ?: ReportStatus.SP_SENT_QUICK_ACTIONS
+                val (badgeColor, badgeBg) = statusColors(reportStatus)
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -279,14 +339,24 @@ fun DashboardScreen(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = "${report.nick} [ID: ${report.playerId}]",
+                                text = if (spectatingId != null) {
+                                    "${spectatingNick ?: "Игрок"} [ID: $spectatingId]"
+                                } else {
+                                    "${active!!.nick} [ID: ${active.playerId}]"
+                                },
                                 style = MaterialTheme.typography.titleMedium,
                                 color = InkPrimary,
                                 fontWeight = FontWeight.Bold
                             )
-                            StatusPill(report.status.labelRu, badgeColor, badgeBg)
+                            StatusPill(
+                                if (spectatingId != null) "В слежке" else reportStatus.labelRu,
+                                badgeColor,
+                                badgeBg
+                            )
                         }
-                        Text(report.text, style = MaterialTheme.typography.bodyMedium, color = InkSecondary)
+                        if (active != null) {
+                            Text(active.text, style = MaterialTheme.typography.bodyMedium, color = InkSecondary)
+                        }
 
                         if (state.chatPromptMessage != null) {
                             Surface(
@@ -307,32 +377,66 @@ fun DashboardScreen(
                             }
                         }
 
-                        if (spectating != null) {
+                        if (spectatingId != null) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Button(
                                     onClick = onSlap,
-                                    modifier = Modifier.weight(1f).height(44.dp).testTag("slap_button"),
+                                    modifier = Modifier.weight(1f).height(42.dp).testTag("slap_button"),
                                     colors = ButtonDefaults.buttonColors(containerColor = SignalCrimson, contentColor = Color.White),
                                     shape = RoundedCornerShape(12.dp)
                                 ) { Text("SLAP", fontWeight = FontWeight.Bold) }
                                 Button(
                                     onClick = onSpawn,
-                                    modifier = Modifier.weight(1f).height(44.dp).testTag("spawn_button"),
+                                    modifier = Modifier.weight(1f).height(42.dp).testTag("spawn_button"),
                                     colors = ButtonDefaults.buttonColors(containerColor = SignalEmerald, contentColor = ObsidianBg),
                                     shape = RoundedCornerShape(12.dp)
                                 ) { Text("SPAWN", fontWeight = FontWeight.Bold) }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
                                 OutlinedButton(
-                                    onClick = onSpoff,
-                                    modifier = Modifier.weight(1f).height(44.dp).testTag("spoff_button"),
-                                    border = BorderStroke(1.dp, AmberBright),
+                                    onClick = onActivePunishments,
+                                    modifier = Modifier.weight(1f).height(42.dp),
+                                    border = BorderStroke(1.dp, SignalCyan.copy(alpha = 0.6f)),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = SignalCyan),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) { Text("АКТИВ.НАКАЗ", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold) }
+                                OutlinedButton(
+                                    onClick = onGotoTarget,
+                                    modifier = Modifier.weight(1f).height(42.dp),
+                                    border = BorderStroke(1.dp, AmberBright.copy(alpha = 0.6f)),
                                     colors = ButtonDefaults.outlinedButtonColors(contentColor = AmberBright),
                                     shape = RoundedCornerShape(12.dp)
-                                ) { Text("/spoff", fontWeight = FontWeight.Bold) }
+                                ) { Text("ТП К ИГРОКУ", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold) }
                             }
-                        } else if (report.status == ReportStatus.SP_SENT_QUICK_ACTIONS) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = onUnjail,
+                                    modifier = Modifier.weight(1f).height(40.dp),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) { Text("UNJAIL", style = MaterialTheme.typography.labelSmall, color = SignalEmerald) }
+                                OutlinedButton(
+                                    onClick = onUnmute,
+                                    modifier = Modifier.weight(1f).height(40.dp),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) { Text("UNMUTE", style = MaterialTheme.typography.labelSmall, color = SignalEmerald) }
+                                OutlinedButton(
+                                    onClick = onSpoff,
+                                    modifier = Modifier.weight(1f).height(40.dp).testTag("spoff_button"),
+                                    border = BorderStroke(1.dp, AmberBright),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = AmberBright),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) { Text("/spoff", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold) }
+                            }
+                        } else if (active != null && active.status == ReportStatus.SP_SENT_QUICK_ACTIONS) {
                             Button(
                                 onClick = onCompleteActive,
                                 modifier = Modifier.fillMaxWidth().height(44.dp),
@@ -357,6 +461,25 @@ fun DashboardScreen(
                                     colors = ButtonDefaults.outlinedButtonColors(contentColor = SignalCrimson),
                                     shape = RoundedCornerShape(12.dp)
                                 ) { Text("ПРОПУСТИТЬ", fontWeight = FontWeight.Bold) }
+                            }
+                            if (s.replyPresets.isNotEmpty()) {
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text("Другие ответы:", style = MaterialTheme.typography.labelSmall, color = InkMuted)
+                                    s.replyPresets.forEach { preset ->
+                                        OutlinedButton(
+                                            onClick = { onSendCustomReply(preset.id) },
+                                            modifier = Modifier.fillMaxWidth().height(40.dp),
+                                            shape = RoundedCornerShape(10.dp),
+                                            border = BorderStroke(1.dp, ObsidianBorder)
+                                        ) {
+                                            Text(
+                                                if (preset.enterSpec) "${preset.title} [SP]" else preset.title,
+                                                color = if (preset.enterSpec) SignalEmerald else InkPrimary,
+                                                style = MaterialTheme.typography.labelMedium
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

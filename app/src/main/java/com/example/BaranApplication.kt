@@ -23,6 +23,7 @@ class BaranApplication : Application() {
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var pendingAutoClickRunnable: Runnable? = null
 
     lateinit var database: BaranDatabase
         private set
@@ -80,16 +81,21 @@ class BaranApplication : Application() {
                 }
             },
             onRequestAutoClickChat = { delayBeforeStartMs ->
-                mainHandler.postDelayed({
+                pendingAutoClickRunnable?.let { mainHandler.removeCallbacks(it) }
+                val runnable = Runnable {
+                    pendingAutoClickRunnable = null
                     val st = sessionEngine.state.value
-                    if (!st.settings.autoClickEnabled) return@postDelayed
-                    if (st.chatInputActive) return@postDelayed
+                    if (!st.settings.autoClickEnabled) return@Runnable
+                    if (st.chatInputActive) return@Runnable
+                    if (st.commandQueue.isEmpty()) return@Runnable
                     BaranAccessibilityService.instance?.performFastChatOpenSequence(
                         chatPoint = st.settings.autoClickChatPoint,
                         inputPoint = st.settings.autoClickInputPoint,
                         delayBetweenMs = st.settings.autoClickDelayMs.toLong()
                     )
-                }, delayBeforeStartMs.coerceAtLeast(0L))
+                }
+                pendingAutoClickRunnable = runnable
+                mainHandler.postDelayed(runnable, delayBeforeStartMs.coerceAtLeast(0L))
             },
             onSoundCue = null
         )

@@ -6,22 +6,16 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import java.util.UUID
 
-enum class SoundCue {
-    NEW_REPORT,
-    ACCEPT,
-    SKIP,
-    COMMAND,
-    SUCCESS,
-    ERROR
-}
+enum class SoundCue { NEW_REPORT, ACCEPT, SKIP, COMMAND, SUCCESS, ERROR }
 
 /**
- * Single source of truth for:
- * - Strict Grand Mobile report queue (AntiCheat/VIP/Admin filtered out)
- * - Chat-open verification BEFORE sending /ans, /sp, /slap, /spawn, /spoff
- * - Automatic /sp <ID> sending the instant chat reopens after /ans (no extra tap!)
- * - Optional fast 2-point auto-clicker callback when chat is closed
- * - Zero unsolicited default reply presets & zero annoying sounds
+ * Unified command engine for Baran Tools:
+ * - Single reliable commandQueue for ALL commands (/ans, /sp, /spoff, ME, АДМИН, Spec Actions, Punishments)
+ * - Always checks if chat is open before sending; if closed, prompts "Открой чат" and triggers auto-clicker
+ * - Multi-step chains work automatically (e.g. ["/ans ID text", "/sp ID"] and ["/spoff", "/goto ID"])
+ * - Clean separation:
+ *   - СЛЕДИТЬ (`followReport`) -> ALWAYS sends `/sp <ID>` and opens Spec Actions panel
+ *   - ДРУГИЕ ОТВЕТЫ (`sendCustomReply`) -> sends `/ans <ID> <preset.text>`, then auto-`/sp <ID>` ONLY if `preset.enterSpec == true`
  */
 class BaranSessionEngine(
     initialSettings: BaranSettings = BaranSettings(),
@@ -99,647 +93,439 @@ class BaranSessionEngine(
         }
 
         recentSignatures[parsed.signature] = now
-        val preset = _state.value.settings.activePreset
-        val itemWithDefaults = parsed.copy(
-            enterSpec = preset?.enterSpec ?: true,
-            selectedReplyText = preset?.text
-        )
-
         _state.update { current ->
-            val newQueue = current.queue + itemWithDefaults
-            val newActiveId = current.activeReportId ?: itemWithDefaults.queueId
+            val newQueue = current.queue + parsed
+            val newActiveId = current.activeReportId ?: parsed.queueId
             current.copy(
                 queue = newQueue,
                 activeReportId = newActiveId,
-                lastParseOutcome = outcome.copy(report = itemWithDefaults),
+                lastParseOutcome = outcome.copy(report = parsed),
                 commandLog = prependLog(
                     current.commandLog,
                     CommandEvent(
                         timestampMs = now,
                         type = CommandType.PARSER,
-                        command = "${itemWithDefaults.nick}[${itemWithDefaults.playerId}]: ${itemWithDefaults.text}",
-                        playerId = itemWithDefaults.playerId,
-                        nick = itemWithDefaults.nick,
+                        command = "${parsed.nick}[${parsed.playerId}]: ${parsed.text}",
+                        playerId = parsed.playerId,
+                        nick = parsed.nick,
                         delivery = CommandDeliveryState.INFO,
                         note = "Добавлен в очередь ($sourceLabel)"
                     )
                 )
             )
         }
-
-        onNewReportAlert?.invoke(itemWithDefaults, _state.value.settings)
-        return outcome.copy(report = itemWithDefaults)
+        onNewReportAlert?.invoke(parsed, _state.value.settings)
+        return outcome.copy(report = parsed)
     }
 
-    /**
-     * Primary button on Panel 1: "СЛЕДИТЬ".
-     * - Checks if admin chat is currently open BEFORE sending any command!
-     * - If user configured NO custom reply preset -> sends `/sp <ID>` (directly when chat opens).
-     * - If user HAS a custom reply preset -> sends `/ans <ID> <text>`, then on next chat open
-     *   auto-sends `/sp <ID>` (when `enterSpec == true`) without pressing anything else!
-     */
-    fun acceptReport(queueId: String? = null, presetId: String? = null) {
-        val current = _state.value
-        val target = if (queueId != null) {
-            current.queue.firstOrNull { it.queueId == queueId }
-        } else {
-            current.primaryReport
-        } ?: return
+    // ---- Core unified command queue ----
 
-        if (target.status == ReportStatus.COMPLETED || target.status == ReportStatus.SKIPPED) return
-
-        val preset = if (presetId != null) {
-            current.settings.replyPresets.firstOrNull { it.id == presetId }
+    private fun enqueueCommands(commands: List<QueuedCommand>) {
+        if (commands.isEmpty()) return
+        if (_state.value.chatInputActive) {
+            val head = commands.first()
+            val rest = commands.drop(1)
+            dispatchQueuedHead(head, rest)
         } else {
-            current.settings.activePreset
+            val first = commands.first()
+            _state.update { st ->
+                st.copy(
+                    commandQueue = commands,
+                    pendingCommand = first.command,
+                    chatPromptMessage = "Открой чат",
+                    lastChatEventLabel = "Открой чат для ${first.command}",
+                    commandLog = prependLog(
+                        st.commandLog,
+                        CommandEvent(
+                            timestampMs = clock(),
+                            type = first.type,
+                            command = first.command,
+                            playerId = first.playerId,
+                            nick = first.nick,
+                            delivery = CommandDeliveryState.BLOCKED_NO_CHAT,
+                            note = "Ожидает открытия чата"
+                        )
+                    )
+                )
+            }
+            if (_state.value.settings.autoClickEnabled) {
+                onRequestAutoClickChat?.invoke(0L)
+            }
         }
+    }
 
-        val replyText = preset?.text?.trim().orEmpty()
-        val hasReply = replyText.isNotEmpty()
-        val shouldEnterSpec = if (hasReply) preset!!.enterSpec else true
+    private fun dispatchQueuedHead(head: QueuedCommand, remaining: List<QueuedCommand>) {
         val now = clock()
-        val chatOpen = current.chatInputActive
-
-        // Case A: No custom reply configured -> go straight to /sp <ID>
-        if (!hasReply) {
-            val spCmd = ReportParser.buildSpCommand(target.playerId)
-            if (chatOpen) {
-                _state.update { st ->
-                    st.copy(
-                        queue = st.queue.map {
-                            if (it.queueId == target.queueId) {
-                                it.copy(status = ReportStatus.SP_SENT_QUICK_ACTIONS, lastCommand = spCmd, enterSpec = true, selectedReplyText = null)
-                            } else it
-                        },
-                        activeReportId = target.queueId,
-                        panel2Visible = true,
-                        panel2ReportId = target.queueId,
-                        pendingCommand = null,
-                        pendingQuickCommand = null,
-                        pendingQuickCommandType = null,
-                        chatPromptMessage = null,
-                        lastChatEventLabel = "Отправлено $spCmd",
-                        commandLog = prependLog(
-                            st.commandLog,
-                            CommandEvent(
-                            timestampMs = now,
-                            type = CommandType.SP,
-                            command = spCmd,
-                            playerId = target.playerId,
-                            nick = target.nick,
-                            delivery = CommandDeliveryState.SENT_AUTO,
-                            note = "Чат открыт — /sp отправлен сразу"
-                            )
-                        )
-                    )
-                }
-                onCommandReadyForGame?.invoke(spCmd, true)
-            } else {
-                _state.update { st ->
-                    st.copy(
-                        queue = st.queue.map {
-                            if (it.queueId == target.queueId) {
-                                it.copy(status = ReportStatus.SP_READY_CONFIRM, lastCommand = spCmd, enterSpec = true, selectedReplyText = null)
-                            } else it
-                        },
-                        activeReportId = target.queueId,
-                        panel2Visible = false,
-                        panel2ReportId = null,
-                        pendingCommand = spCmd,
-                        pendingQuickCommand = null,
-                        pendingQuickCommandType = null,
-                        chatPromptMessage = "Открой чат",
-                        lastChatEventLabel = "Открой чат для $spCmd",
-                        commandLog = prependLog(
-                            st.commandLog,
-                            CommandEvent(
-                                timestampMs = now,
-                                type = CommandType.SP,
-                                command = spCmd,
-                                playerId = target.playerId,
-                                nick = target.nick,
-                                delivery = CommandDeliveryState.BLOCKED_NO_CHAT,
-                                note = "Чат закрыт — ждём открытия чата"
-                            )
-                        )
-                    )
-                }
-                if (current.settings.autoClickEnabled) {
-                    onRequestAutoClickChat?.invoke(0L)
-                }
-            }
-            return
-        }
-
-        // Case B: User added their own reply preset -> send /ans first (only when chat is open!)
-        val ansCommand = ReportParser.buildAnsCommand(target.playerId, replyText)
-        val finishedWithoutSpec = chatOpen && !shouldEnterSpec
-        val nextStatus = when {
-            finishedWithoutSpec -> ReportStatus.COMPLETED
-            chatOpen && shouldEnterSpec -> ReportStatus.ANS_SENT_WAITING_CHAT_REOPEN
-            else -> ReportStatus.ACCEPTED_WAITING_ANS
-        }
-
         var completedRecord: ReportItem? = null
+
         _state.update { st ->
-            val updatedQueue = st.queue.map { item ->
-                if (item.queueId == target.queueId) {
-                    val updated = item.copy(
-                        status = nextStatus,
-                        lastCommand = ansCommand,
-                        enterSpec = shouldEnterSpec,
-                        selectedReplyText = replyText
-                    )
-                    if (finishedWithoutSpec) completedRecord = updated
-                    updated
-                } else item
-            }
-            val nextPendingAfterFinish = if (finishedWithoutSpec) {
-                updatedQueue.firstOrNull {
-                    it.status != ReportStatus.COMPLETED && it.status != ReportStatus.SKIPPED
+            var updatedQueue = st.queue
+            var nextActiveId = st.activeReportId
+            var nextPanel2Visible = st.panel2Visible
+            var nextPanel2ReportId = st.panel2ReportId
+            var nextManualSpecId = st.manualSpecTargetId
+            var nextManualSpecNick = st.manualSpecTargetNick
+            var processedInc = 0
+
+            if (head.openSpecForReportId != null) {
+                updatedQueue = updatedQueue.map {
+                    if (it.queueId == head.openSpecForReportId) {
+                        it.copy(status = ReportStatus.SP_SENT_QUICK_ACTIONS, lastCommand = head.command)
+                    } else it
                 }
-            } else null
-
-            val prompt = when {
-                finishedWithoutSpec -> null
-                chatOpen && shouldEnterSpec -> "Открой чат — /sp ${target.playerId} уйдёт сам"
-                else -> "Открой чат"
+                nextActiveId = head.openSpecForReportId
+                nextPanel2Visible = true
+                nextPanel2ReportId = head.openSpecForReportId
+                nextManualSpecId = head.openSpecForPlayerId
+                nextManualSpecNick = head.nick
+            } else if (head.openSpecForPlayerId != null) {
+                nextPanel2Visible = true
+                nextPanel2ReportId = null
+                nextManualSpecId = head.openSpecForPlayerId
+                nextManualSpecNick = head.nick ?: "ID ${head.openSpecForPlayerId}"
             }
 
+            if (head.type == CommandType.ANS && head.playerId != null && head.completeReportId == null) {
+                val targetId = remaining.firstOrNull()?.openSpecForReportId ?: st.activeReportId
+                if (targetId != null) {
+                    updatedQueue = updatedQueue.map {
+                        if (it.queueId == targetId) {
+                            it.copy(status = ReportStatus.ANS_SENT_WAITING_CHAT_REOPEN, lastCommand = head.command)
+                        } else it
+                    }
+                }
+            }
+
+            if (head.completeReportId != null) {
+                val found = updatedQueue.firstOrNull { it.queueId == head.completeReportId }
+                if (found != null) {
+                    completedRecord = found.copy(status = ReportStatus.COMPLETED, lastCommand = head.command)
+                    updatedQueue = updatedQueue.map { if (it.queueId == head.completeReportId) completedRecord!! else it }
+                    processedInc = 1
+                    if (nextActiveId == head.completeReportId) {
+                        nextActiveId = updatedQueue.firstOrNull {
+                            it.status != ReportStatus.COMPLETED && it.status != ReportStatus.SKIPPED
+                        }?.queueId
+                    }
+                }
+            }
+
+            if (head.closeSpecAfter) {
+                val specReportId = st.panel2ReportId
+                if (specReportId != null) {
+                    val found = updatedQueue.firstOrNull { it.queueId == specReportId }
+                    if (found != null && found.status != ReportStatus.COMPLETED) {
+                        completedRecord = found.copy(status = ReportStatus.COMPLETED, lastCommand = head.command)
+                        updatedQueue = updatedQueue.map { if (it.queueId == specReportId) completedRecord!! else it }
+                        processedInc = 1
+                    }
+                    if (nextActiveId == specReportId) {
+                        nextActiveId = updatedQueue.firstOrNull {
+                            it.status != ReportStatus.COMPLETED && it.status != ReportStatus.SKIPPED
+                        }?.queueId
+                    }
+                }
+                nextPanel2Visible = false
+                nextPanel2ReportId = null
+                nextManualSpecId = null
+                nextManualSpecNick = null
+            }
+
+            val nextCmd = remaining.firstOrNull()?.command
             st.copy(
                 queue = updatedQueue,
-                activeReportId = if (finishedWithoutSpec) nextPendingAfterFinish?.queueId else target.queueId,
-                panel2Visible = false,
-                panel2ReportId = null,
-                pendingCommand = when {
-                    finishedWithoutSpec -> null
-                    chatOpen -> ReportParser.buildSpCommand(target.playerId)
-                    else -> ansCommand
-                },
-                pendingQuickCommand = null,
-                pendingQuickCommandType = null,
-                chatPromptMessage = prompt,
-                processedCount = if (finishedWithoutSpec) st.processedCount + 1 else st.processedCount,
-                lastChatEventLabel = when {
-                    finishedWithoutSpec -> "Ответ отправлен • ID ${target.playerId} завершён"
-                    chatOpen -> "Ответ отправлен • откройте чат для /sp ${target.playerId}"
-                    else -> "Открой чат для ответа ID ${target.playerId}"
-                },
-                settings = if (presetId != null && preset != null && preset.id != st.settings.selectedPresetId) {
-                    st.settings.copy(selectedPresetId = preset.id, replyTemplate = preset.text)
-                        .also { onSettingsPersist?.invoke(it) }
-                } else st.settings,
+                activeReportId = nextActiveId,
+                panel2Visible = nextPanel2Visible,
+                panel2ReportId = nextPanel2ReportId,
+                manualSpecTargetId = nextManualSpecId,
+                manualSpecTargetNick = nextManualSpecNick,
+                commandQueue = remaining,
+                pendingCommand = nextCmd,
+                chatPromptMessage = if (nextCmd != null) "Открой чат — далее: $nextCmd" else null,
+                lastChatEventLabel = if (nextCmd != null) "Отправлено ${head.command} • далее $nextCmd" else "Отправлено ${head.command}",
+                processedCount = st.processedCount + processedInc,
                 commandLog = prependLog(
                     st.commandLog,
                     CommandEvent(
                         timestampMs = now,
-                        type = CommandType.ANS,
-                        command = ansCommand,
-                        playerId = target.playerId,
-                        nick = target.nick,
-                        delivery = if (chatOpen) CommandDeliveryState.SENT_AUTO else CommandDeliveryState.BLOCKED_NO_CHAT,
-                        note = prompt ?: "Ответ отправлен без входа в спек"
+                        type = head.type,
+                        command = head.command,
+                        playerId = head.playerId,
+                        nick = head.nick,
+                        delivery = CommandDeliveryState.SENT_AUTO,
+                        note = if (nextCmd != null) "Далее автоматически: $nextCmd" else "Отправлено"
                     )
                 )
             )
         }
 
         completedRecord?.let { onHistoryRecord?.invoke(it) }
-        if (chatOpen) {
-            onCommandReadyForGame?.invoke(ansCommand, true)
-            if (shouldEnterSpec && current.settings.autoClickEnabled) {
-                onRequestAutoClickChat?.invoke(380L)
-            }
-        } else if (current.settings.autoClickEnabled) {
-            onRequestAutoClickChat?.invoke(0L)
+        onCommandReadyForGame?.invoke(head.command, true)
+
+        if (remaining.isNotEmpty() && _state.value.settings.autoClickEnabled) {
+            onRequestAutoClickChat?.invoke(380L)
         }
     }
 
-    fun followReport(queueId: String? = null) = acceptReport(queueId = queueId)
+    /**
+     * Button 1 on Panel 1: "СЛЕДИТЬ".
+     * ALWAYS sends `/sp <ID>` directly (NEVER gets confused with `/ans`) and opens Spec Actions!
+     */
+    fun followReport(queueId: String? = null) {
+        val current = _state.value
+        val target = (if (queueId != null) current.queue.firstOrNull { it.queueId == queueId } else current.primaryReport)
+            ?: return
+        if (target.status == ReportStatus.COMPLETED || target.status == ReportStatus.SKIPPED) return
+
+        val spCmd = ReportParser.buildSpCommand(target.playerId)
+        _state.update { st ->
+            st.copy(
+                activeReportId = target.queueId,
+                queue = st.queue.map {
+                    if (it.queueId == target.queueId) {
+                        it.copy(status = if (st.chatInputActive) ReportStatus.SP_SENT_QUICK_ACTIONS else ReportStatus.SP_READY_CONFIRM, lastCommand = spCmd)
+                    } else it
+                }
+            )
+        }
+        enqueueCommands(
+            listOf(
+                QueuedCommand(
+                    command = spCmd,
+                    type = CommandType.SP,
+                    playerId = target.playerId,
+                    nick = target.nick,
+                    openSpecForReportId = target.queueId,
+                    openSpecForPlayerId = target.playerId
+                )
+            )
+        )
+    }
+
+    /**
+     * "ДРУГИЕ ОТВЕТЫ" -> User taps one of their own custom reply presets.
+     * - ALWAYS sends `/ans <ID> <preset.text>` first!
+     * - If `preset.enterSpec == true`, automatically queues `/sp <ID>` right after so it sends on next chat open!
+     * - If `preset.enterSpec == false`, completes the report right after `/ans` is sent!
+     */
+    fun sendCustomReply(presetId: String, queueId: String? = null) {
+        val current = _state.value
+        val target = (if (queueId != null) current.queue.firstOrNull { it.queueId == queueId } else current.primaryReport)
+            ?: return
+        val preset = current.settings.replyPresets.firstOrNull { it.id == presetId } ?: return
+        val ansCmd = ReportParser.buildAnsCommand(target.playerId, preset.text)
+        if (ansCmd.isEmpty()) return
+
+        _state.update { st ->
+            st.copy(
+                activeReportId = target.queueId,
+                queue = st.queue.map {
+                    if (it.queueId == target.queueId) {
+                        it.copy(
+                            status = if (st.chatInputActive && !preset.enterSpec) ReportStatus.COMPLETED else ReportStatus.ACCEPTED_WAITING_ANS,
+                            enterSpec = preset.enterSpec,
+                            selectedReplyText = preset.text,
+                            lastCommand = ansCmd
+                        )
+                    } else it
+                }
+            )
+        }
+
+        val chain = mutableListOf(
+            QueuedCommand(
+                command = ansCmd,
+                type = CommandType.ANS,
+                playerId = target.playerId,
+                nick = target.nick,
+                completeReportId = if (!preset.enterSpec) target.queueId else null
+            )
+        )
+        if (preset.enterSpec) {
+            chain += QueuedCommand(
+                command = ReportParser.buildSpCommand(target.playerId),
+                type = CommandType.SP,
+                playerId = target.playerId,
+                nick = target.nick,
+                openSpecForReportId = target.queueId,
+                openSpecForPlayerId = target.playerId
+            )
+        }
+        enqueueCommands(chain)
+    }
+
+    fun acceptReport(queueId: String? = null, presetId: String? = null) {
+        if (presetId != null) sendCustomReply(presetId, queueId) else followReport(queueId)
+    }
 
     fun skipReport(queueId: String? = null) {
         val current = _state.value
-        val target = if (queueId != null) {
-            current.queue.firstOrNull { it.queueId == queueId }
-        } else {
-            current.primaryReport
-        } ?: return
-
-        val skippedItem = target.copy(status = ReportStatus.SKIPPED)
-        val now = clock()
-
+        val target = (if (queueId != null) current.queue.firstOrNull { it.queueId == queueId } else current.primaryReport)
+            ?: return
+        val skipped = target.copy(status = ReportStatus.SKIPPED)
         _state.update { st ->
-            val updatedQueue = st.queue.map { if (it.queueId == target.queueId) skippedItem else it }
-            val nextPending = updatedQueue.firstOrNull {
-                it.status != ReportStatus.COMPLETED && it.status != ReportStatus.SKIPPED
-            }
+            val updatedQueue = st.queue.map { if (it.queueId == target.queueId) skipped else it }
+            val nextPending = updatedQueue.firstOrNull { it.status != ReportStatus.COMPLETED && it.status != ReportStatus.SKIPPED }
             val hidePanel2 = st.panel2ReportId == target.queueId
             st.copy(
                 queue = updatedQueue,
                 activeReportId = if (st.activeReportId == target.queueId) nextPending?.queueId else st.activeReportId,
                 panel2Visible = if (hidePanel2) false else st.panel2Visible,
                 panel2ReportId = if (hidePanel2) null else st.panel2ReportId,
+                commandQueue = if (st.activeReportId == target.queueId) emptyList() else st.commandQueue,
                 pendingCommand = if (st.activeReportId == target.queueId) null else st.pendingCommand,
-                pendingQuickCommand = if (hidePanel2) null else st.pendingQuickCommand,
-                pendingQuickCommandType = if (hidePanel2) null else st.pendingQuickCommandType,
                 chatPromptMessage = if (st.activeReportId == target.queueId) null else st.chatPromptMessage,
-                skippedCount = st.skippedCount + 1,
-                commandLog = prependLog(
-                    st.commandLog,
-                    CommandEvent(
-                        timestampMs = now,
-                        type = CommandType.SYSTEM,
-                        command = "ПРОПУЩЕН ${target.nick}[${target.playerId}]",
-                        playerId = target.playerId,
-                        nick = target.nick,
-                        delivery = CommandDeliveryState.INFO
-                    )
-                )
+                skippedCount = st.skippedCount + 1
             )
         }
-        onHistoryRecord?.invoke(skippedItem)
+        onHistoryRecord?.invoke(skipped)
     }
 
     fun completeActiveReport(queueId: String? = null) {
         val current = _state.value
-        val target = if (queueId != null) {
-            current.queue.firstOrNull { it.queueId == queueId }
-        } else {
-            current.primaryReport
-        } ?: return
-
-        val completedItem = target.copy(status = ReportStatus.COMPLETED)
-        val now = clock()
-
+        val target = (if (queueId != null) current.queue.firstOrNull { it.queueId == queueId } else current.primaryReport)
+            ?: return
+        val completed = target.copy(status = ReportStatus.COMPLETED)
         _state.update { st ->
-            val updatedQueue = st.queue.map { if (it.queueId == target.queueId) completedItem else it }
-            val nextPending = updatedQueue.firstOrNull {
-                it.status != ReportStatus.COMPLETED && it.status != ReportStatus.SKIPPED
-            }
+            val updatedQueue = st.queue.map { if (it.queueId == target.queueId) completed else it }
+            val nextPending = updatedQueue.firstOrNull { it.status != ReportStatus.COMPLETED && it.status != ReportStatus.SKIPPED }
             val hidePanel2 = st.panel2ReportId == target.queueId
             st.copy(
                 queue = updatedQueue,
                 activeReportId = if (st.activeReportId == target.queueId) nextPending?.queueId else st.activeReportId,
                 panel2Visible = if (hidePanel2) false else st.panel2Visible,
                 panel2ReportId = if (hidePanel2) null else st.panel2ReportId,
-                pendingCommand = if (st.activeReportId == target.queueId) null else st.pendingCommand,
-                pendingQuickCommand = if (hidePanel2) null else st.pendingQuickCommand,
-                pendingQuickCommandType = if (hidePanel2) null else st.pendingQuickCommandType,
-                chatPromptMessage = if (st.activeReportId == target.queueId) null else st.chatPromptMessage,
-                processedCount = st.processedCount + 1,
-                commandLog = prependLog(
-                    st.commandLog,
-                    CommandEvent(
-                        timestampMs = now,
-                        type = CommandType.SYSTEM,
-                        command = "ЗАВЕРШЁН ${target.nick}[${target.playerId}]",
-                        playerId = target.playerId,
-                        nick = target.nick,
-                        delivery = CommandDeliveryState.INFO
-                    )
-                )
+                commandQueue = if (hidePanel2) emptyList() else st.commandQueue,
+                pendingCommand = if (hidePanel2) null else st.pendingCommand,
+                chatPromptMessage = if (hidePanel2) null else st.chatPromptMessage,
+                processedCount = st.processedCount + 1
             )
         }
-        onHistoryRecord?.invoke(completedItem)
+        onHistoryRecord?.invoke(completed)
     }
 
-    /**
-     * Triggered the instant our transparent buttonless keyboard (BaranInputMethodService)
-     * detects that the game chat input opened.
-     * Automatically sends any waiting command (/slap, /spawn, /spoff, /ans, or /sp)
-     * with ZERO extra button presses!
-     */
+    /** Instant trigger fired by BaranInputMethodService when game chat input opens. */
     fun onChatInputOpened(@Suppress("UNUSED_PARAMETER") reliableDetection: Boolean = true) {
-        val now = clock()
         val current = _state.value
-
-        // 1. Priority: pending Panel 2 quick command (/slap, /spawn, /spoff)
-        val quickCmd = current.pendingQuickCommand
-        val quickType = current.pendingQuickCommandType
-        if (quickCmd != null && quickType != null) {
-            val target = current.panel2Report ?: current.primaryReport
-            val isSpoff = quickType == CommandType.SPOFF
-            val completedRecord = if (isSpoff && target != null) {
-                target.copy(status = ReportStatus.COMPLETED, lastCommand = quickCmd)
-            } else null
-
-            _state.update { st ->
-                val updatedQueue = if (isSpoff && target != null) {
-                    st.queue.map { if (it.queueId == target.queueId) completedRecord!! else it }
-                } else if (target != null) {
-                    st.queue.map { if (it.queueId == target.queueId) it.copy(lastCommand = quickCmd) else it }
-                } else st.queue
-
-                val nextPending = if (isSpoff) {
-                    updatedQueue.firstOrNull {
-                        it.status != ReportStatus.COMPLETED && it.status != ReportStatus.SKIPPED
-                    }
-                } else null
-
-                st.copy(
-                    chatInputActive = true,
-                    chatPromptMessage = null,
-                    pendingQuickCommand = null,
-                    pendingQuickCommandType = null,
-                    panel2Visible = if (isSpoff) false else st.panel2Visible,
-                    panel2ReportId = if (isSpoff) null else st.panel2ReportId,
-                    activeReportId = if (isSpoff) nextPending?.queueId else st.activeReportId,
-                    processedCount = if (isSpoff && target != null) st.processedCount + 1 else st.processedCount,
-                    queue = updatedQueue,
-                    lastChatEventLabel = "Отправлено $quickCmd",
-                    commandLog = prependLog(
-                        st.commandLog,
-                        CommandEvent(
-                            timestampMs = now,
-                            type = quickType,
-                            command = quickCmd,
-                            playerId = target?.playerId,
-                            nick = target?.nick,
-                            delivery = CommandDeliveryState.SENT_AUTO,
-                            note = if (isSpoff) "Выход из слежки • панель закрыта" else "Отправлено автоматически"
-                        )
-                    )
-                )
-            }
-            completedRecord?.let { onHistoryRecord?.invoke(it) }
-            onCommandReadyForGame?.invoke(quickCmd, true)
-            return
+        if (current.commandQueue.isNotEmpty()) {
+            val head = current.commandQueue.first()
+            val rest = current.commandQueue.drop(1)
+            _state.update { it.copy(chatInputActive = true) }
+            dispatchQueuedHead(head, rest)
+        } else {
+            _state.update { it.copy(chatInputActive = true, chatPromptMessage = null, lastChatEventLabel = "Чат открыт") }
         }
-
-        val active = current.primaryReport
-        if (active == null) {
-            _state.update {
-                it.copy(chatInputActive = true, chatPromptMessage = null, lastChatEventLabel = "Чат открыт")
-            }
-            return
-        }
-
-        when (active.status) {
-            ReportStatus.ACCEPTED_WAITING_ANS -> {
-                val replyText = active.selectedReplyText?.trim()
-                    ?.ifEmpty { null }
-                    ?: current.settings.activePreset?.text?.trim()?.ifEmpty { null }
-
-                // Fallback: if preset was deleted while waiting, jump directly to /sp
-                if (replyText == null) {
-                    dispatchAutoSp(active, now)
-                    return
-                }
-
-                val ansCmd = ReportParser.buildAnsCommand(active.playerId, replyText)
-                val finishNow = !active.enterSpec
-                var completedRecord: ReportItem? = null
-
-                _state.update { st ->
-                    val updatedQueue = st.queue.map {
-                        if (it.queueId == active.queueId) {
-                            val nextStatus = if (finishNow) ReportStatus.COMPLETED else ReportStatus.ANS_SENT_WAITING_CHAT_REOPEN
-                            val updated = it.copy(status = nextStatus, lastCommand = ansCmd)
-                            if (finishNow) completedRecord = updated
-                            updated
-                        } else it
-                    }
-                    val nextPending = if (finishNow) {
-                        updatedQueue.firstOrNull {
-                            it.status != ReportStatus.COMPLETED && it.status != ReportStatus.SKIPPED
-                        }
-                    } else null
-
-                    st.copy(
-                        chatInputActive = true,
-                        chatPromptMessage = if (finishNow) null else "Открой чат — /sp ${active.playerId} уйдёт сам",
-                        lastChatEventLabel = if (finishNow) "Ответ отправлен • завершён" else "Ответ отправлен • ждём чат для /sp",
-                        pendingCommand = if (finishNow) null else ReportParser.buildSpCommand(active.playerId),
-                        activeReportId = if (finishNow) nextPending?.queueId else st.activeReportId,
-                        processedCount = if (finishNow) st.processedCount + 1 else st.processedCount,
-                        queue = updatedQueue,
-                        commandLog = prependLog(
-                            st.commandLog,
-                            CommandEvent(
-                                timestampMs = now,
-                                type = CommandType.ANS,
-                                command = ansCmd,
-                                playerId = active.playerId,
-                                nick = active.nick,
-                                delivery = CommandDeliveryState.SENT_AUTO,
-                                note = if (finishNow) "Без входа в спек" else "После закрытия чата откройте снова для /sp"
-                            )
-                        )
-                    )
-                }
-                completedRecord?.let { onHistoryRecord?.invoke(it) }
-                onCommandReadyForGame?.invoke(ansCmd, true)
-                if (!finishNow && current.settings.autoClickEnabled) {
-                    onRequestAutoClickChat?.invoke(380L)
-                }
-            }
-
-            ReportStatus.ANS_SENT_WAITING_CHAT_REOPEN,
-            ReportStatus.SP_READY_CONFIRM -> {
-                if (!active.enterSpec) {
-                    _state.update {
-                        it.copy(chatInputActive = true, chatPromptMessage = null, lastChatEventLabel = "Чат открыт")
-                    }
-                    return
-                }
-                dispatchAutoSp(active, now)
-            }
-
-            else -> {
-                _state.update {
-                    it.copy(chatInputActive = true, chatPromptMessage = null, lastChatEventLabel = "Чат открыт")
-                }
-            }
-        }
-    }
-
-    private fun dispatchAutoSp(active: ReportItem, now: Long) {
-        val spCmd = ReportParser.buildSpCommand(active.playerId)
-        _state.update { st ->
-            st.copy(
-                chatInputActive = true,
-                chatPromptMessage = null,
-                lastChatEventLabel = "Вход в слежку: $spCmd",
-                pendingCommand = null,
-                panel2Visible = true,
-                panel2ReportId = active.queueId,
-                queue = st.queue.map {
-                    if (it.queueId == active.queueId) {
-                        it.copy(status = ReportStatus.SP_SENT_QUICK_ACTIONS, lastCommand = spCmd)
-                    } else it
-                },
-                commandLog = prependLog(
-                    st.commandLog,
-                    CommandEvent(
-                        timestampMs = now,
-                        type = CommandType.SP,
-                        command = spCmd,
-                        playerId = active.playerId,
-                        nick = active.nick,
-                        delivery = CommandDeliveryState.SENT_AUTO,
-                        note = "Автоотправка /sp при открытии чата"
-                    )
-                )
-            )
-        }
-        onCommandReadyForGame?.invoke(spCmd, true)
     }
 
     fun onChatInputClosed() {
-        val active = _state.value.primaryReport
-        val pendingQuick = _state.value.pendingQuickCommand
+        val next = _state.value.commandQueue.firstOrNull()
         _state.update { st ->
-            val prompt = when {
-                pendingQuick != null -> "Открой чат"
-                active?.status == ReportStatus.ACCEPTED_WAITING_ANS -> "Открой чат"
-                active?.status == ReportStatus.SP_READY_CONFIRM -> "Открой чат"
-                active?.status == ReportStatus.ANS_SENT_WAITING_CHAT_REOPEN -> "Открой чат — /sp ${active.playerId} уйдёт сам"
-                else -> null
-            }
+            val prompt = if (next != null) "Открой чат — далее: ${next.command}" else null
             st.copy(
                 chatInputActive = false,
                 chatPromptMessage = prompt,
                 lastChatEventLabel = prompt ?: "Чат закрыт"
             )
         }
+        // Reliably reopen chat via auto-clicker right after game closes chat for chained commands (/ans -> /sp, /spoff -> /goto)
+        if (next != null && _state.value.settings.autoClickEnabled) {
+            onRequestAutoClickChat?.invoke(160L)
+        }
     }
 
-    fun confirmAnsSent() {
-        val current = _state.value
-        val active = current.primaryReport ?: return
-        if (!current.chatInputActive) {
-            _state.update { it.copy(chatPromptMessage = "Открой чат", lastChatEventLabel = "Открой чат") }
-            if (current.settings.autoClickEnabled) onRequestAutoClickChat?.invoke(0L)
-            return
-        }
-        onChatInputOpened(true)
-    }
-
-    fun prepareAndConfirmSp() {
-        val current = _state.value
-        val active = current.primaryReport ?: return
-        val now = clock()
-        if (!current.chatInputActive) {
-            val spCmd = ReportParser.buildSpCommand(active.playerId)
-            _state.update { st ->
-                st.copy(
-                    queue = st.queue.map {
-                        if (it.queueId == active.queueId) {
-                            it.copy(status = ReportStatus.SP_READY_CONFIRM, lastCommand = spCmd, enterSpec = true)
-                        } else it
-                    },
-                    pendingCommand = spCmd,
-                    chatPromptMessage = "Открой чат",
-                    lastChatEventLabel = "Открой чат для $spCmd"
-                )
-            }
-            if (current.settings.autoClickEnabled) onRequestAutoClickChat?.invoke(0L)
-            return
-        }
-        dispatchAutoSp(active, now)
-    }
+    // ---- Spec Player Actions (Panel 2) ----
 
     fun triggerSlap(): String? {
-        val target = _state.value.panel2Report ?: return null
-        val cmd = ReportParser.buildSlapCommand(target.playerId)
-        executeOrQueueQuickAction(target, CommandType.SLAP, cmd)
+        val id = _state.value.activeSpecPlayerId ?: return null
+        val cmd = ReportParser.buildSlapCommand(id)
+        enqueueCommands(listOf(QueuedCommand(cmd, CommandType.SLAP, id, _state.value.activeSpecNick)))
         return cmd
     }
 
     fun triggerSpawn(): String? {
-        val target = _state.value.panel2Report ?: return null
-        val cmd = ReportParser.buildSpawnCommand(target.playerId)
-        executeOrQueueQuickAction(target, CommandType.SPAWN, cmd)
+        val id = _state.value.activeSpecPlayerId ?: return null
+        val cmd = ReportParser.buildSpawnCommand(id)
+        enqueueCommands(listOf(QueuedCommand(cmd, CommandType.SPAWN, id, _state.value.activeSpecNick)))
         return cmd
     }
 
-    /**
-     * Exits spectate mode (`/spoff`):
-     * - Checks if chat is open first; if closed, prompts "Открой чат" (and auto-clicks if enabled).
-     * - Once `/spoff` is sent, closes Panel 2 and leaves only Panel 1 active for reports.
-     */
+    fun triggerActivePunishments(): String? {
+        val id = _state.value.activeSpecPlayerId ?: return null
+        val cmd = "/getinfo $id"
+        enqueueCommands(listOf(QueuedCommand(cmd, CommandType.GETINFO, id, _state.value.activeSpecNick)))
+        return cmd
+    }
+
+    /** ТП К ИГРОКУ while in spec: first `/spoff` (closes spec), then `/goto <ID>`! */
+    fun triggerGotoTarget(): List<String>? {
+        val id = _state.value.activeSpecPlayerId ?: return null
+        val nick = _state.value.activeSpecNick
+        val spoff = "/spoff"
+        val gotoCmd = "/goto $id"
+        enqueueCommands(
+            listOf(
+                QueuedCommand(spoff, CommandType.SPOFF, id, nick, closeSpecAfter = true),
+                QueuedCommand(gotoCmd, CommandType.GOTO, id, nick)
+            )
+        )
+        return listOf(spoff, gotoCmd)
+    }
+
+    fun triggerUnjail(): String? {
+        val id = _state.value.activeSpecPlayerId ?: return null
+        val cmd = "/unjail $id"
+        enqueueCommands(listOf(QueuedCommand(cmd, CommandType.UNJAIL, id, _state.value.activeSpecNick)))
+        return cmd
+    }
+
+    fun triggerUnmute(): String? {
+        val id = _state.value.activeSpecPlayerId ?: return null
+        val cmd = "/unmute $id"
+        enqueueCommands(listOf(QueuedCommand(cmd, CommandType.UNMUTE, id, _state.value.activeSpecNick)))
+        return cmd
+    }
+
     fun triggerSpoff(): String? {
-        val target = _state.value.panel2Report ?: return null
+        val id = _state.value.activeSpecPlayerId ?: return null
         val cmd = ReportParser.buildSpoffCommand()
-        executeOrQueueQuickAction(target, CommandType.SPOFF, cmd)
+        enqueueCommands(listOf(QueuedCommand(cmd, CommandType.SPOFF, id, _state.value.activeSpecNick, closeSpecAfter = true)))
         return cmd
     }
 
-    private fun executeOrQueueQuickAction(target: ReportItem, type: CommandType, cmd: String) {
-        val now = clock()
-        val current = _state.value
-        val chatOpen = current.chatInputActive
-        val isSpoff = type == CommandType.SPOFF
-
-        if (!chatOpen) {
-            _state.update { st ->
-                st.copy(
-                    pendingQuickCommand = cmd,
-                    pendingQuickCommandType = type,
-                    chatPromptMessage = "Открой чат",
-                    lastChatEventLabel = "Открой чат для $cmd",
-                    commandLog = prependLog(
-                        st.commandLog,
-                        CommandEvent(
-                            timestampMs = now,
-                            type = type,
-                            command = cmd,
-                            playerId = target.playerId,
-                            nick = target.nick,
-                            delivery = CommandDeliveryState.BLOCKED_NO_CHAT,
-                            note = "Чат закрыт — ждём открытия чата"
-                        )
-                    )
-                )
-            }
-            if (current.settings.autoClickEnabled) {
-                onRequestAutoClickChat?.invoke(0L)
-            }
-            return
+    fun triggerPunishment(template: PunishmentTemplate): String? {
+        val id = _state.value.activeSpecPlayerId ?: return null
+        val cmd = template.buildCommand(id)
+        val cmdType = when (template.type) {
+            PunishmentType.JAIL -> CommandType.JAIL
+            PunishmentType.MUTE -> CommandType.MUTE
+            PunishmentType.WARN -> CommandType.WARN
+            PunishmentType.BAN -> CommandType.BAN
         }
+        enqueueCommands(listOf(QueuedCommand(cmd, cmdType, id, _state.value.activeSpecNick)))
+        return cmd
+    }
 
-        val completedRecord = if (isSpoff) target.copy(status = ReportStatus.COMPLETED, lastCommand = cmd) else null
-        _state.update { st ->
-            val updatedQueue = if (isSpoff) {
-                st.queue.map { if (it.queueId == target.queueId) completedRecord!! else it }
-            } else {
-                st.queue.map { if (it.queueId == target.queueId) it.copy(lastCommand = cmd) else it }
-            }
-            val nextPending = if (isSpoff) {
-                updatedQueue.firstOrNull {
-                    it.status != ReportStatus.COMPLETED && it.status != ReportStatus.SKIPPED
-                }
-            } else null
+    // ---- ME Panel Commands ----
 
-            st.copy(
-                pendingQuickCommand = null,
-                pendingQuickCommandType = null,
-                chatPromptMessage = null,
-                panel2Visible = if (isSpoff) false else st.panel2Visible,
-                panel2ReportId = if (isSpoff) null else st.panel2ReportId,
-                activeReportId = if (isSpoff) nextPending?.queueId else st.activeReportId,
-                processedCount = if (isSpoff) st.processedCount + 1 else st.processedCount,
-                queue = updatedQueue,
-                lastChatEventLabel = "Отправлено $cmd",
-                commandLog = prependLog(
-                    st.commandLog,
-                    CommandEvent(
-                        timestampMs = now,
-                        type = type,
-                        command = cmd,
-                        playerId = target.playerId,
-                        nick = target.nick,
-                        delivery = CommandDeliveryState.SENT_AUTO,
-                        note = if (isSpoff) "Выход из слежки • меню закрыто" else "Команда отправлена"
-                    )
+    fun sendQuickCommand(command: String, type: CommandType, playerId: Int? = null, openSpecPlayerId: Int? = null) {
+        enqueueCommands(
+            listOf(
+                QueuedCommand(
+                    command = command,
+                    type = type,
+                    playerId = playerId ?: openSpecPlayerId,
+                    openSpecForPlayerId = openSpecPlayerId
                 )
             )
-        }
-        completedRecord?.let { onHistoryRecord?.invoke(it) }
-        onCommandReadyForGame?.invoke(cmd, true)
+        )
     }
 
-    // ---- Custom Reply Presets CRUD (empty by default) ----
+    fun setMyPlayerId(id: String) {
+        val digits = id.filter { it.isDigit() }.take(5)
+        updateSettings { it.copy(myPlayerId = digits) }
+    }
+
+    // ---- Custom Reply Presets CRUD ----
 
     fun selectReplyPreset(presetId: String) {
         updateSettings { st ->
@@ -752,29 +538,16 @@ class BaranSessionEngine(
         val cleanTitle = title.trim()
         val cleanText = text.trim()
         if (cleanTitle.isEmpty() || cleanText.isEmpty()) return null
-        val created = ReplyPreset(
-            id = UUID.randomUUID().toString(),
-            title = cleanTitle,
-            text = cleanText,
-            enterSpec = enterSpec
-        )
+        val created = ReplyPreset(title = cleanTitle, text = cleanText, enterSpec = enterSpec)
         updateSettings { st ->
-            st.copy(
-                replyPresets = st.replyPresets + created,
-                selectedPresetId = created.id,
-                replyTemplate = created.text
-            )
+            st.copy(replyPresets = st.replyPresets + created, selectedPresetId = created.id, replyTemplate = created.text)
         }
         return created
     }
 
     fun updateReplyPresetSpec(presetId: String, enterSpec: Boolean) {
         updateSettings { st ->
-            st.copy(
-                replyPresets = st.replyPresets.map {
-                    if (it.id == presetId) it.copy(enterSpec = enterSpec) else it
-                }
-            )
+            st.copy(replyPresets = st.replyPresets.map { if (it.id == presetId) it.copy(enterSpec = enterSpec) else it })
         }
     }
 
@@ -782,12 +555,63 @@ class BaranSessionEngine(
         updateSettings { st ->
             val remaining = st.replyPresets.filterNot { it.id == presetId }
             val nextSelected = if (st.selectedPresetId == presetId) remaining.firstOrNull() else st.activePreset
-            st.copy(
-                replyPresets = remaining,
-                selectedPresetId = nextSelected?.id,
-                replyTemplate = nextSelected?.text.orEmpty()
-            )
+            st.copy(replyPresets = remaining, selectedPresetId = nextSelected?.id, replyTemplate = nextSelected?.text.orEmpty())
         }
+    }
+
+    // ---- Custom Punishment Templates CRUD ----
+
+    fun addPunishmentTemplate(type: PunishmentType, durationText: String, reason: String): PunishmentTemplate? {
+        val cleanReason = reason.trim()
+        if (cleanReason.isEmpty()) return null
+        val duration = if (type.requiresDuration) {
+            durationText.filter { it.isDigit() }.toIntOrNull()?.takeIf { it > 0 } ?: return null
+        } else null
+        val created = PunishmentTemplate(type = type, duration = duration, reason = cleanReason)
+        updateSettings { st -> st.copy(punishmentTemplates = st.punishmentTemplates + created) }
+        return created
+    }
+
+    fun deletePunishmentTemplate(id: String) {
+        updateSettings { st -> st.copy(punishmentTemplates = st.punishmentTemplates.filterNot { it.id == id }) }
+    }
+
+    // ---- Panel visibility, drag, lock & independent WxH resize ----
+
+    fun toggleMePanelVisible() = updateSettings { it.copy(mePanelVisible = !it.mePanelVisible) }
+    fun setMePanelVisible(visible: Boolean) = updateSettings { it.copy(mePanelVisible = visible) }
+    fun toggleAdminPanelVisible() = updateSettings { it.copy(adminPanelVisible = !it.adminPanelVisible) }
+    fun setAdminPanelVisible(visible: Boolean) = updateSettings { it.copy(adminPanelVisible = visible) }
+
+    fun updatePanel1Placement(placement: PanelPlacement) = updateSettings { it.copy(panel1Placement = placement) }
+    fun updatePanel2Placement(placement: PanelPlacement) = updateSettings { it.copy(panel2Placement = placement) }
+    fun updateMePanelPlacement(placement: PanelPlacement) = updateSettings { it.copy(mePanelPlacement = placement) }
+    fun updateAdminPanelPlacement(placement: PanelPlacement) = updateSettings { it.copy(adminPanelPlacement = placement) }
+
+    fun togglePanel1Collapsed() = updateSettings { it.copy(panel1Placement = it.panel1Placement.copy(collapsed = !it.panel1Placement.collapsed)) }
+    fun togglePanel1Locked() = updateSettings { it.copy(panel1Placement = it.panel1Placement.copy(locked = !it.panel1Placement.locked)) }
+    fun togglePanel2Locked() = updateSettings { it.copy(panel2Placement = it.panel2Placement.copy(locked = !it.panel2Placement.locked)) }
+    fun toggleMePanelLocked() = updateSettings { it.copy(mePanelPlacement = it.mePanelPlacement.copy(locked = !it.mePanelPlacement.locked)) }
+    fun toggleAdminPanelLocked() = updateSettings { it.copy(adminPanelPlacement = it.adminPanelPlacement.copy(locked = !it.adminPanelPlacement.locked)) }
+
+    fun updateDetectionZone(newZone: NormalizedRect) = updateSettings { it.copy(detectionZone = newZone.clamped()) }
+
+    fun saveAutoClickPoints(chatPoint: NormalizedPoint, inputPoint: NormalizedPoint, enable: Boolean = true) {
+        updateSettings { it.copy(autoClickEnabled = enable, autoClickChatPoint = chatPoint.clamped(), autoClickInputPoint = inputPoint.clamped()) }
+    }
+
+    fun requestManualAutoClickChat() {
+        if (_state.value.settings.autoClickEnabled) onRequestAutoClickChat?.invoke(0L)
+    }
+
+    fun resetLayout() = updateSettings {
+        it.copy(
+            detectionZone = BaranSettings.DEFAULT_DETECTION_ZONE,
+            panel1Placement = BaranSettings.DEFAULT_PANEL_1,
+            panel2Placement = BaranSettings.DEFAULT_PANEL_2,
+            mePanelPlacement = BaranSettings.DEFAULT_ME_PANEL,
+            adminPanelPlacement = BaranSettings.DEFAULT_ADMIN_PANEL
+        )
     }
 
     fun clearQueue() {
@@ -797,155 +621,15 @@ class BaranSessionEngine(
                 activeReportId = null,
                 panel2Visible = false,
                 panel2ReportId = null,
+                manualSpecTargetId = null,
+                manualSpecTargetNick = null,
+                commandQueue = emptyList(),
                 pendingCommand = null,
-                pendingQuickCommand = null,
-                pendingQuickCommandType = null,
                 chatPromptMessage = null,
                 lastChatEventLabel = "Чат закрыт"
             )
         }
         recentSignatures.clear()
-    }
-
-    fun clearLog() {
-        _state.update { it.copy(commandLog = emptyList()) }
-    }
-
-    fun updateDetectionZone(newZone: NormalizedRect) {
-        val safeZone = newZone.clamped()
-        updateSettings { settings ->
-            val p1Clamped = DetectionZoneGeometry.clampOutsideZone(settings.panel1Placement.toRect(), safeZone)
-            val p2Clamped = DetectionZoneGeometry.clampOutsideZone(settings.panel2Placement.toRect(), safeZone)
-            settings.copy(
-                detectionZone = safeZone,
-                panel1Placement = settings.panel1Placement.copy(
-                    x = p1Clamped.rect.left,
-                    y = p1Clamped.rect.top,
-                    width = p1Clamped.rect.width,
-                    height = p1Clamped.rect.height
-                ),
-                panel2Placement = settings.panel2Placement.copy(
-                    x = p2Clamped.rect.left,
-                    y = p2Clamped.rect.top,
-                    width = p2Clamped.rect.width,
-                    height = p2Clamped.rect.height
-                )
-            )
-        }
-    }
-
-    fun updatePanel1Placement(placement: PanelPlacement) {
-        val zone = _state.value.settings.detectionZone
-        val clamped = DetectionZoneGeometry.clampOutsideZone(placement.toRect(), zone)
-        val safePlacement = placement.copy(
-            x = clamped.rect.left,
-            y = clamped.rect.top,
-            width = clamped.rect.width,
-            height = clamped.rect.height
-        )
-        _state.update { st ->
-            val updated = st.settings.copy(panel1Placement = safePlacement)
-            onSettingsPersist?.invoke(updated)
-            st.copy(
-                settings = updated,
-                overlapWarning = if (clamped.wasRepositioned) {
-                    "Панель сдвинута: не перекрывает зону чата"
-                } else null
-            )
-        }
-    }
-
-    fun updatePanel2Placement(placement: PanelPlacement) {
-        val zone = _state.value.settings.detectionZone
-        val clamped = DetectionZoneGeometry.clampOutsideZone(placement.toRect(), zone)
-        val safePlacement = placement.copy(
-            x = clamped.rect.left,
-            y = clamped.rect.top,
-            width = clamped.rect.width,
-            height = clamped.rect.height
-        )
-        _state.update { st ->
-            val updated = st.settings.copy(panel2Placement = safePlacement)
-            onSettingsPersist?.invoke(updated)
-            st.copy(
-                settings = updated,
-                overlapWarning = if (clamped.wasRepositioned) {
-                    "Меню действий сдвинуто: не перекрывает зону чата"
-                } else null
-            )
-        }
-    }
-
-    fun dismissOverlapWarning() {
-        _state.update { it.copy(overlapWarning = null) }
-    }
-
-    fun togglePanel1Collapsed() {
-        updateSettings { st ->
-            st.copy(panel1Placement = st.panel1Placement.copy(collapsed = !st.panel1Placement.collapsed))
-        }
-    }
-
-    fun togglePanel1Locked() {
-        updateSettings { st ->
-            st.copy(panel1Placement = st.panel1Placement.copy(locked = !st.panel1Placement.locked))
-        }
-    }
-
-    fun togglePanel2Locked() {
-        updateSettings { st ->
-            st.copy(panel2Placement = st.panel2Placement.copy(locked = !st.panel2Placement.locked))
-        }
-    }
-
-    fun adjustPanel1Scale(delta: Float) {
-        updateSettings { st ->
-            val newScale = (st.panel1Placement.scale + delta).coerceIn(0.75f, 1.65f)
-            st.copy(panel1Placement = st.panel1Placement.copy(scale = newScale))
-        }
-    }
-
-    fun cyclePanel1Size() {
-        updateSettings { st ->
-            val nextScale = when {
-                st.panel1Placement.scale < 0.95f -> 1.0f
-                st.panel1Placement.scale < 1.15f -> 1.25f
-                st.panel1Placement.scale < 1.40f -> 1.45f
-                else -> 0.85f
-            }
-            val nextSize = when {
-                nextScale < 0.95f -> PanelSize.SMALL
-                nextScale < 1.2f -> PanelSize.MEDIUM
-                else -> PanelSize.LARGE
-            }
-            st.copy(panel1Placement = st.panel1Placement.copy(size = nextSize, scale = nextScale))
-        }
-    }
-
-    fun saveAutoClickPoints(chatPoint: NormalizedPoint, inputPoint: NormalizedPoint, enable: Boolean = true) {
-        updateSettings { st ->
-            st.copy(
-                autoClickEnabled = enable,
-                autoClickChatPoint = chatPoint.clamped(),
-                autoClickInputPoint = inputPoint.clamped()
-            )
-        }
-    }
-
-    fun requestManualAutoClickChat() {
-        if (_state.value.settings.autoClickEnabled) {
-            onRequestAutoClickChat?.invoke(0L)
-        }
-    }
-
-    fun resetLayout() {
-        updateSettings { st ->
-            st.copy(
-                detectionZone = BaranSettings.DEFAULT_DETECTION_ZONE,
-                panel1Placement = BaranSettings.DEFAULT_PANEL_1,
-                panel2Placement = BaranSettings.DEFAULT_PANEL_2
-            )
-        }
     }
 
     fun updateSettings(transform: (BaranSettings) -> BaranSettings) {
@@ -956,44 +640,20 @@ class BaranSessionEngine(
         }
     }
 
-    fun setOverlayServiceRunning(running: Boolean) {
-        _state.update { it.copy(overlayServiceRunning = running) }
-    }
+    fun setOverlayServiceRunning(running: Boolean) = _state.update { it.copy(overlayServiceRunning = running) }
+    fun setAccessibilityConnected(connected: Boolean) = _state.update { it.copy(accessibilityConnected = connected) }
+    fun setCustomKeyboardConnected(connected: Boolean) = _state.update { it.copy(customKeyboardConnected = connected) }
+    fun setZoneSelectorActive(active: Boolean) = _state.update { it.copy(zoneSelectorActive = active, autoClickSetupActive = if (active) false else it.autoClickSetupActive) }
+    fun setAutoClickSetupActive(active: Boolean) = _state.update { it.copy(autoClickSetupActive = active, zoneSelectorActive = if (active) false else it.zoneSelectorActive) }
 
-    fun setAccessibilityConnected(connected: Boolean) {
-        _state.update { it.copy(accessibilityConnected = connected) }
-    }
-
-    fun setCustomKeyboardConnected(connected: Boolean) {
-        _state.update { it.copy(customKeyboardConnected = connected) }
-    }
-
-    fun setZoneSelectorActive(active: Boolean) {
-        _state.update { it.copy(zoneSelectorActive = active, autoClickSetupActive = if (active) false else it.autoClickSetupActive) }
-    }
-
-    fun setAutoClickSetupActive(active: Boolean) {
-        _state.update { it.copy(autoClickSetupActive = active, zoneSelectorActive = if (active) false else it.zoneSelectorActive) }
-    }
-
-    fun updateForegroundContext(
-        packageName: String?,
-        chatNodeCount: Int,
-        lastScannedPreview: String? = _state.value.lastScannedPreview
-    ) {
+    fun updateForegroundContext(packageName: String?, chatNodeCount: Int, lastScannedPreview: String? = _state.value.lastScannedPreview) {
         val current = _state.value
         if (current.lastForegroundPackage == packageName &&
             current.detectedChatNodeCount == chatNodeCount &&
             current.lastScannedPreview == lastScannedPreview
-        ) {
-            return
-        }
+        ) return
         _state.update {
-            it.copy(
-                lastForegroundPackage = packageName,
-                detectedChatNodeCount = chatNodeCount,
-                lastScannedPreview = lastScannedPreview
-            )
+            it.copy(lastForegroundPackage = packageName, detectedChatNodeCount = chatNodeCount, lastScannedPreview = lastScannedPreview)
         }
     }
 
@@ -1001,10 +661,7 @@ class BaranSessionEngine(
         val windowMs = _state.value.settings.duplicateWindowSec * 1000L
         val iterator = recentSignatures.entries.iterator()
         while (iterator.hasNext()) {
-            val entry = iterator.next()
-            if (nowMs - entry.value > windowMs) {
-                iterator.remove()
-            }
+            if (nowMs - iterator.next().value > windowMs) iterator.remove()
         }
     }
 
