@@ -32,11 +32,19 @@ import kotlin.math.roundToInt
 class ZoneSelectorOverlayView(
     context: Context,
     initialZone: NormalizedRect,
+    private val titleText: String = "ВЫБОР ЗОНЫ НА ЭКРАНЕ",
+    private val subtitleText: String = "Тяните внутри рамки или за угловые маркеры",
+    private val tagText: String = "ЗОНА ЛОВЛИ РЕПОРТОВ",
+    private val smallMode: Boolean = false,
     private val onSave: (NormalizedRect) -> Unit,
     private val onCancel: () -> Unit
 ) : FrameLayout(context) {
 
-    private var currentZone: NormalizedRect = initialZone.clamped()
+    private val minW = if (smallMode) 0.05f else 0.12f
+    private val minH = if (smallMode) 0.035f else 0.10f
+    private fun clampZone(z: NormalizedRect): NormalizedRect = if (smallMode) z.clampedSmall() else z.clamped()
+
+    private var currentZone: NormalizedRect = clampZone(initialZone)
     private val canvasView = ZoneCanvasView(context)
     private val coordsLabel = TextView(context)
 
@@ -71,8 +79,8 @@ class ZoneSelectorOverlayView(
                 gravity = Gravity.CENTER_VERTICAL
             }
             topRow.addView(TextView(context).apply {
-                text = "ВЫБОР ЗОНЫ НА ЭКРАНЕ"
-                setTextColor(Color.parseColor("#FF22D3EE"))
+                text = titleText
+                setTextColor(Color.parseColor(if (smallMode) "#FF14E0A3" else "#FF22D3EE"))
                 textSize = 12f
                 typeface = Typeface.DEFAULT_BOLD
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
@@ -86,7 +94,7 @@ class ZoneSelectorOverlayView(
             addView(topRow)
 
             addView(TextView(context).apply {
-                text = "Тяните внутри рамки или за угловые маркеры"
+                text = subtitleText
                 setTextColor(Color.parseColor("#FFB4C0D0"))
                 textSize = 11f
                 setPadding(0, dp(2), 0, dp(8))
@@ -96,15 +104,27 @@ class ZoneSelectorOverlayView(
             val presetsRow = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
             }
-            presetsRow.addView(presetChip("Весь экран") {
-                setZone(NormalizedRect(0.02f, 0.14f, 0.96f, 0.82f))
-            }, weightedLp(marginEndDp = 6))
-            presetsRow.addView(presetChip("Низ слева") {
-                setZone(NormalizedRect(0.03f, 0.56f, 0.58f, 0.30f))
-            }, weightedLp(marginEndDp = 6))
-            presetsRow.addView(presetChip("Центр") {
-                setZone(NormalizedRect(0.08f, 0.30f, 0.84f, 0.36f))
-            }, weightedLp())
+            if (smallMode) {
+                presetsRow.addView(presetChip("Справа верх") {
+                    setZone(NormalizedRect(0.72f, 0.02f, 0.25f, 0.11f))
+                }, weightedLp(marginEndDp = 6))
+                presetsRow.addView(presetChip("Справа низ") {
+                    setZone(NormalizedRect(0.72f, 0.85f, 0.25f, 0.11f))
+                }, weightedLp(marginEndDp = 6))
+                presetsRow.addView(presetChip("Слева верх") {
+                    setZone(NormalizedRect(0.02f, 0.02f, 0.25f, 0.11f))
+                }, weightedLp())
+            } else {
+                presetsRow.addView(presetChip("Весь экран") {
+                    setZone(NormalizedRect(0.02f, 0.14f, 0.96f, 0.82f))
+                }, weightedLp(marginEndDp = 6))
+                presetsRow.addView(presetChip("Низ слева") {
+                    setZone(NormalizedRect(0.03f, 0.56f, 0.58f, 0.30f))
+                }, weightedLp(marginEndDp = 6))
+                presetsRow.addView(presetChip("Центр") {
+                    setZone(NormalizedRect(0.08f, 0.30f, 0.84f, 0.36f))
+                }, weightedLp())
+            }
             addView(presetsRow)
 
             // Action buttons
@@ -116,7 +136,7 @@ class ZoneSelectorOverlayView(
                 onCancel()
             }, weightedLp(marginEndDp = 8, heightDp = 44))
             actionRow.addView(actionButton("СОХРАНИТЬ", "#FF14E0A3", "#FF05201A") {
-                onSave(currentZone.clamped())
+                onSave(clampZone(currentZone))
             }, weightedLp(heightDp = 44))
             addView(actionRow)
         }
@@ -157,7 +177,7 @@ class ZoneSelectorOverlayView(
     }
 
     private fun setZone(zone: NormalizedRect) {
-        currentZone = zone.clamped()
+        currentZone = clampZone(zone)
         updateCoordsLabel()
         canvasView.invalidate()
     }
@@ -223,9 +243,8 @@ class ZoneSelectorOverlayView(
         private var startY = 0f
         private var startZone = currentZone
 
-        private val handleRadius = dp(13).toFloat()
-        private val hitRadius = dp(34).toFloat()
-        private val minSize = 0.12f
+        private val handleRadius = dp(12).toFloat()
+        private val hitRadius = dp(32).toFloat()
 
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
@@ -257,7 +276,7 @@ class ZoneSelectorOverlayView(
             canvas.drawRoundRect(rectF, dp(12).toFloat(), dp(12).toFloat(), borderPaint)
 
             // Tag label inside top-left of box
-            val tag = "ЗОНА ЛОВЛИ РЕПОРТОВ"
+            val tag = tagText
             val tw = labelTextPaint.measureText(tag)
             val tagRect = RectF(
                 rectF.left + dp(8),
@@ -322,23 +341,23 @@ class ZoneSelectorOverlayView(
                             startZone.copy(left = newL, top = newT)
                         }
                         DragMode.TOP_LEFT -> {
-                            val newL = (startZone.left + dx).coerceIn(0f, startZone.right - minSize)
-                            val newT = (startZone.top + dy).coerceIn(0f, startZone.bottom - minSize)
+                            val newL = (startZone.left + dx).coerceIn(0f, startZone.right - minW)
+                            val newT = (startZone.top + dy).coerceIn(0f, startZone.bottom - minH)
                             NormalizedRect(newL, newT, startZone.right - newL, startZone.bottom - newT)
                         }
                         DragMode.TOP_RIGHT -> {
-                            val newR = (startZone.right + dx).coerceIn(startZone.left + minSize, 1f)
-                            val newT = (startZone.top + dy).coerceIn(0f, startZone.bottom - minSize)
+                            val newR = (startZone.right + dx).coerceIn(startZone.left + minW, 1f)
+                            val newT = (startZone.top + dy).coerceIn(0f, startZone.bottom - minH)
                             NormalizedRect(startZone.left, newT, newR - startZone.left, startZone.bottom - newT)
                         }
                         DragMode.BOTTOM_LEFT -> {
-                            val newL = (startZone.left + dx).coerceIn(0f, startZone.right - minSize)
-                            val newB = (startZone.bottom + dy).coerceIn(startZone.top + minSize, 1f)
+                            val newL = (startZone.left + dx).coerceIn(0f, startZone.right - minW)
+                            val newB = (startZone.bottom + dy).coerceIn(startZone.top + minH, 1f)
                             NormalizedRect(newL, startZone.top, startZone.right - newL, newB - startZone.top)
                         }
                         DragMode.BOTTOM_RIGHT -> {
-                            val newR = (startZone.right + dx).coerceIn(startZone.left + minSize, 1f)
-                            val newB = (startZone.bottom + dy).coerceIn(startZone.top + minSize, 1f)
+                            val newR = (startZone.right + dx).coerceIn(startZone.left + minW, 1f)
+                            val newB = (startZone.bottom + dy).coerceIn(startZone.top + minH, 1f)
                             NormalizedRect(startZone.left, startZone.top, newR - startZone.left, newB - startZone.top)
                         }
                         DragMode.NONE -> startZone

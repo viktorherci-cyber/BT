@@ -313,8 +313,8 @@ class BaranSessionEngine(
         val target = (if (queueId != null) current.queue.firstOrNull { it.queueId == queueId } else current.primaryReport)
             ?: return
         val preset = current.settings.replyPresets.firstOrNull { it.id == presetId } ?: return
-        val ansCmd = ReportParser.buildAnsCommand(target.playerId, preset.text)
-        if (ansCmd.isEmpty()) return
+        val pmCmd = ReportParser.buildPmCommand(target.playerId, preset.text)
+        if (pmCmd.isEmpty()) return
 
         _state.update { st ->
             st.copy(
@@ -325,7 +325,7 @@ class BaranSessionEngine(
                             status = if (st.chatInputActive && !preset.enterSpec) ReportStatus.COMPLETED else ReportStatus.ACCEPTED_WAITING_ANS,
                             enterSpec = preset.enterSpec,
                             selectedReplyText = preset.text,
-                            lastCommand = ansCmd
+                            lastCommand = pmCmd
                         )
                     } else it
                 }
@@ -334,7 +334,7 @@ class BaranSessionEngine(
 
         val chain = mutableListOf(
             QueuedCommand(
-                command = ansCmd,
+                command = pmCmd,
                 type = CommandType.ANS,
                 playerId = target.playerId,
                 nick = target.nick,
@@ -522,6 +522,7 @@ class BaranSessionEngine(
 
     fun setMyPlayerId(id: String) {
         val digits = id.filter { it.isDigit() }.take(5)
+        if (_state.value.settings.myPlayerId == digits) return
         updateSettings { it.copy(myPlayerId = digits) }
     }
 
@@ -589,12 +590,18 @@ class BaranSessionEngine(
     fun updateAdminPanelPlacement(placement: PanelPlacement) = updateSettings { it.copy(adminPanelPlacement = placement) }
 
     fun togglePanel1Collapsed() = updateSettings { it.copy(panel1Placement = it.panel1Placement.copy(collapsed = !it.panel1Placement.collapsed)) }
+    fun togglePanel2Collapsed() = updateSettings { it.copy(panel2Placement = it.panel2Placement.copy(collapsed = !it.panel2Placement.collapsed)) }
+    fun toggleMePanelCollapsed() = updateSettings { it.copy(mePanelPlacement = it.mePanelPlacement.copy(collapsed = !it.mePanelPlacement.collapsed)) }
+    fun toggleAdminPanelCollapsed() = updateSettings { it.copy(adminPanelPlacement = it.adminPanelPlacement.copy(collapsed = !it.adminPanelPlacement.collapsed)) }
     fun togglePanel1Locked() = updateSettings { it.copy(panel1Placement = it.panel1Placement.copy(locked = !it.panel1Placement.locked)) }
     fun togglePanel2Locked() = updateSettings { it.copy(panel2Placement = it.panel2Placement.copy(locked = !it.panel2Placement.locked)) }
     fun toggleMePanelLocked() = updateSettings { it.copy(mePanelPlacement = it.mePanelPlacement.copy(locked = !it.mePanelPlacement.locked)) }
     fun toggleAdminPanelLocked() = updateSettings { it.copy(adminPanelPlacement = it.adminPanelPlacement.copy(locked = !it.adminPanelPlacement.locked)) }
 
     fun updateDetectionZone(newZone: NormalizedRect) = updateSettings { it.copy(detectionZone = newZone.clamped()) }
+    fun updateMyIdZone(newZone: NormalizedRect) = updateSettings {
+        it.copy(myIdZone = newZone.clampedSmall(), myIdZoneConfigured = true)
+    }
 
     fun saveAutoClickPoints(chatPoint: NormalizedPoint, inputPoint: NormalizedPoint, enable: Boolean = true) {
         updateSettings { it.copy(autoClickEnabled = enable, autoClickChatPoint = chatPoint.clamped(), autoClickInputPoint = inputPoint.clamped()) }
@@ -643,8 +650,29 @@ class BaranSessionEngine(
     fun setOverlayServiceRunning(running: Boolean) = _state.update { it.copy(overlayServiceRunning = running) }
     fun setAccessibilityConnected(connected: Boolean) = _state.update { it.copy(accessibilityConnected = connected) }
     fun setCustomKeyboardConnected(connected: Boolean) = _state.update { it.copy(customKeyboardConnected = connected) }
-    fun setZoneSelectorActive(active: Boolean) = _state.update { it.copy(zoneSelectorActive = active, autoClickSetupActive = if (active) false else it.autoClickSetupActive) }
-    fun setAutoClickSetupActive(active: Boolean) = _state.update { it.copy(autoClickSetupActive = active, zoneSelectorActive = if (active) false else it.zoneSelectorActive) }
+    fun setZoneSelectorActive(active: Boolean) = _state.update {
+        it.copy(
+            zoneSelectorActive = active,
+            myIdZoneSelectorActive = if (active) false else it.myIdZoneSelectorActive,
+            autoClickSetupActive = if (active) false else it.autoClickSetupActive
+        )
+    }
+
+    fun setMyIdZoneSelectorActive(active: Boolean) = _state.update {
+        it.copy(
+            myIdZoneSelectorActive = active,
+            zoneSelectorActive = if (active) false else it.zoneSelectorActive,
+            autoClickSetupActive = if (active) false else it.autoClickSetupActive
+        )
+    }
+
+    fun setAutoClickSetupActive(active: Boolean) = _state.update {
+        it.copy(
+            autoClickSetupActive = active,
+            zoneSelectorActive = if (active) false else it.zoneSelectorActive,
+            myIdZoneSelectorActive = if (active) false else it.myIdZoneSelectorActive
+        )
+    }
 
     fun updateForegroundContext(packageName: String?, chatNodeCount: Int, lastScannedPreview: String? = _state.value.lastScannedPreview) {
         val current = _state.value

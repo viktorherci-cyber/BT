@@ -68,6 +68,7 @@ class BaranOverlayService : Service() {
     private var lastZoneKey: String? = null
 
     private var zoneSelectorView: View? = null
+    private var myIdZoneSelectorView: View? = null
     private var autoClickSetupView: View? = null
     private var numericKeypadView: View? = null
 
@@ -109,17 +110,27 @@ class BaranOverlayService : Service() {
                         state.zoneSelectorActive -> {
                             hideAutoClickSetup()
                             hideNumericKeypad()
+                            hideMyIdZoneSelector()
                             setPanelsVisibility(false)
                             showZoneSelector(state)
                         }
+                        state.myIdZoneSelectorActive -> {
+                            hideAutoClickSetup()
+                            hideNumericKeypad()
+                            hideZoneSelector()
+                            setPanelsVisibility(false)
+                            showMyIdZoneSelector(state)
+                        }
                         state.autoClickSetupActive -> {
                             hideZoneSelector()
+                            hideMyIdZoneSelector()
                             hideNumericKeypad()
                             setPanelsVisibility(false)
                             showAutoClickSetup(state)
                         }
                         else -> {
                             hideZoneSelector()
+                            hideMyIdZoneSelector()
                             hideAutoClickSetup()
                             setPanelsVisibility(true)
                             syncZoneOverlay(state)
@@ -133,6 +144,7 @@ class BaranOverlayService : Service() {
 
         when (intent?.action) {
             ACTION_OPEN_ZONE_SELECTOR -> engine.setZoneSelectorActive(true)
+            ACTION_OPEN_MY_ID_ZONE_SELECTOR -> engine.setMyIdZoneSelectorActive(true)
             ACTION_OPEN_AUTOCLICK_SETUP -> engine.setAutoClickSetupActive(true)
         }
 
@@ -240,6 +252,39 @@ class BaranOverlayService : Service() {
         if (zoneSelectorView != null) {
             removeViewSafely(zoneSelectorView)
             zoneSelectorView = null
+        }
+    }
+
+    private fun showMyIdZoneSelector(state: SessionUiState) {
+        if (myIdZoneSelectorView != null) return
+        val selector = ZoneSelectorOverlayView(
+            context = this,
+            initialZone = state.settings.myIdZone,
+            titleText = "ЗОНА ВАШЕГО ID (ME)",
+            subtitleText = "Выделите область, где написано: ник, дата и ID: (ваш ID)",
+            tagText = "МОЙ ID",
+            smallMode = true,
+            onSave = { newZone ->
+                engine.updateMyIdZone(newZone)
+                engine.setMyIdZoneSelectorActive(false)
+            },
+            onCancel = { engine.setMyIdZoneSelectorActive(false) }
+        )
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            overlayType(),
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        )
+        myIdZoneSelectorView = selector
+        runCatching { windowManager.addView(selector, params) }
+    }
+
+    private fun hideMyIdZoneSelector() {
+        if (myIdZoneSelectorView != null) {
+            removeViewSafely(myIdZoneSelectorView)
+            myIdZoneSelectorView = null
         }
     }
 
@@ -864,9 +909,11 @@ class BaranOverlayService : Service() {
     override fun onDestroy() {
         super.onDestroy()
         engine.setZoneSelectorActive(false)
+        engine.setMyIdZoneSelectorActive(false)
         engine.setAutoClickSetupActive(false)
         serviceScope.cancel()
         hideZoneSelector()
+        hideMyIdZoneSelector()
         hideAutoClickSetup()
         destroyAllWindows()
         engine.setOverlayServiceRunning(false)
@@ -877,6 +924,7 @@ class BaranOverlayService : Service() {
     companion object {
         const val ACTION_STOP = "com.example.ACTION_STOP_OVERLAY"
         const val ACTION_OPEN_ZONE_SELECTOR = "com.example.ACTION_OPEN_ZONE_SELECTOR"
+        const val ACTION_OPEN_MY_ID_ZONE_SELECTOR = "com.example.ACTION_OPEN_MY_ID_ZONE_SELECTOR"
         const val ACTION_OPEN_AUTOCLICK_SETUP = "com.example.ACTION_OPEN_AUTOCLICK_SETUP"
 
         fun start(context: Context) {
@@ -888,6 +936,14 @@ class BaranOverlayService : Service() {
         fun openZoneSelector(context: Context) {
             val intent = Intent(context, BaranOverlayService::class.java).apply {
                 action = ACTION_OPEN_ZONE_SELECTOR
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(intent)
+            else context.startService(intent)
+        }
+
+        fun openMyIdZoneSelector(context: Context) {
+            val intent = Intent(context, BaranOverlayService::class.java).apply {
+                action = ACTION_OPEN_MY_ID_ZONE_SELECTOR
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(intent)
             else context.startService(intent)

@@ -18,6 +18,13 @@ class SettingsStore(context: Context) {
             height = prefs.getFloat(KEY_ZONE_HEIGHT, BaranSettings.DEFAULT_DETECTION_ZONE.height)
         ).clamped()
 
+        val myIdZone = NormalizedRect(
+            left = prefs.getFloat(KEY_MY_ID_ZONE_LEFT, BaranSettings.DEFAULT_MY_ID_ZONE.left),
+            top = prefs.getFloat(KEY_MY_ID_ZONE_TOP, BaranSettings.DEFAULT_MY_ID_ZONE.top),
+            width = prefs.getFloat(KEY_MY_ID_ZONE_WIDTH, BaranSettings.DEFAULT_MY_ID_ZONE.width),
+            height = prefs.getFloat(KEY_MY_ID_ZONE_HEIGHT, BaranSettings.DEFAULT_MY_ID_ZONE.height)
+        ).clampedSmall()
+
         val presets = loadPresets()
         val selectedPresetId = prefs.getString(KEY_SELECTED_PRESET_ID, null)
             ?.takeIf { id -> presets.any { it.id == id } }
@@ -54,6 +61,8 @@ class SettingsStore(context: Context) {
             autoClickDelayMs = prefs.getInt(KEY_AC_DELAY_MS, BaranSettings.DEFAULT_AUTOCLICK_DELAY_MS).coerceIn(40, 400),
             mePanelVisible = prefs.getBoolean(KEY_ME_VISIBLE, false),
             adminPanelVisible = prefs.getBoolean(KEY_ADMIN_VISIBLE, false),
+            myIdZone = myIdZone,
+            myIdZoneConfigured = prefs.getBoolean(KEY_MY_ID_ZONE_CONFIGURED, false),
             detectionZone = zone,
             panel1Placement = loadPanel("p1", BaranSettings.DEFAULT_PANEL_1),
             panel2Placement = loadPanel("p2", BaranSettings.DEFAULT_PANEL_2),
@@ -87,6 +96,11 @@ class SettingsStore(context: Context) {
             .putInt(KEY_AC_DELAY_MS, settings.autoClickDelayMs)
             .putBoolean(KEY_ME_VISIBLE, settings.mePanelVisible)
             .putBoolean(KEY_ADMIN_VISIBLE, settings.adminPanelVisible)
+            .putBoolean(KEY_MY_ID_ZONE_CONFIGURED, settings.myIdZoneConfigured)
+            .putFloat(KEY_MY_ID_ZONE_LEFT, settings.myIdZone.left)
+            .putFloat(KEY_MY_ID_ZONE_TOP, settings.myIdZone.top)
+            .putFloat(KEY_MY_ID_ZONE_WIDTH, settings.myIdZone.width)
+            .putFloat(KEY_MY_ID_ZONE_HEIGHT, settings.myIdZone.height)
             .putFloat(KEY_ZONE_LEFT, settings.detectionZone.left)
             .putFloat(KEY_ZONE_TOP, settings.detectionZone.top)
             .putFloat(KEY_ZONE_WIDTH, settings.detectionZone.width)
@@ -236,6 +250,11 @@ class SettingsStore(context: Context) {
         private const val KEY_AC_DELAY_MS = "autoclick_delay_ms"
         private const val KEY_ME_VISIBLE = "me_panel_visible"
         private const val KEY_ADMIN_VISIBLE = "admin_panel_visible"
+        private const val KEY_MY_ID_ZONE_CONFIGURED = "my_id_zone_configured"
+        private const val KEY_MY_ID_ZONE_LEFT = "my_id_zone_left"
+        private const val KEY_MY_ID_ZONE_TOP = "my_id_zone_top"
+        private const val KEY_MY_ID_ZONE_WIDTH = "my_id_zone_width"
+        private const val KEY_MY_ID_ZONE_HEIGHT = "my_id_zone_height"
         private const val KEY_ZONE_LEFT = "zone_left"
         private const val KEY_ZONE_TOP = "zone_top"
         private const val KEY_ZONE_WIDTH = "zone_width"

@@ -25,8 +25,9 @@ class BaranApplication : Application() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var pendingAutoClickRunnable: Runnable? = null
 
-    lateinit var database: BaranDatabase
-        private set
+    val database: BaranDatabase by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        BaranDatabase.getInstance(this)
+    }
     lateinit var settingsStore: SettingsStore
         private set
     lateinit var soundFx: SoundFxManager
@@ -38,7 +39,6 @@ class BaranApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        database = BaranDatabase.getInstance(this)
         settingsStore = SettingsStore(this)
         soundFx = SoundFxManager()
         alertNotifier = AlertNotifier(this, soundFx)

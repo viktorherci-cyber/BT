@@ -203,23 +203,26 @@ class SecondaryOverlayPanels(
     private class MeHolder(
         val root: LinearLayout,
         val header: LinearLayout,
+        val title: TextView,
         val lockIcon: ImageView,
-        val myIdBtn: Button,
+        val collapseIcon: ImageView,
+        val closeIcon: ImageView,
+        val idRow: LinearLayout,
+        val idStatusText: TextView,
+        val idZoneBtn: Button,
         val scroll: ScrollView,
+        val footerView: View,
         val resizeGrip: ImageView
     )
 
-    private fun runMeIdCommand(label: String, type: CommandType, buildCmd: (Int) -> String) {
+    private fun runMeIdCommand(type: CommandType, buildCmd: (Int) -> String) {
         val currentId = engine.state.value.settings.myPlayerId.filter { it.isDigit() }
         if (currentId.isNotEmpty()) {
             val id = currentId.toIntOrNull() ?: return
             engine.sendQuickCommand(buildCmd(id), type, playerId = id)
         } else {
-            onRequestNumericInput("Мой ID для $label", "", "СОХР. И ОТПР.") { entered ->
-                engine.setMyPlayerId(entered)
-                val id = entered.toIntOrNull() ?: return@onRequestNumericInput
-                engine.sendQuickCommand(buildCmd(id), type, playerId = id)
-            }
+            // No manual keypad in ME — open small ID zone selector so Baran detects own ID automatically!
+            engine.setMyIdZoneSelectorActive(true)
         }
     }
 
@@ -234,41 +237,62 @@ class SecondaryOverlayPanels(
         val header = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 0, 0, context.dp(5))
+            setPadding(0, 0, 0, context.dp(3))
         }
-        header.addView(TextView(context).apply {
+        val title = TextView(context).apply {
             text = "ME"
             setTextColor(Color.parseColor(OverlayColors.CYAN_TEXT))
             textSize = 11f
             typeface = Typeface.DEFAULT_BOLD
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        })
+        }
         val lockIcon = context.iconChip(R.drawable.ic_ov_unlock, "Закрепить") { engine.toggleMePanelLocked() }
+        val collapseIcon = context.iconChip(R.drawable.ic_ov_collapse, "Спрятать ME") { engine.toggleMePanelCollapsed() }
         val closeIcon = context.iconChip(
             R.drawable.ic_ov_close, "Закрыть ME",
             bgHex = OverlayColors.CRIMSON_BG,
             strokeHex = OverlayColors.CRIMSON_STROKE,
             tintHex = OverlayColors.CRIMSON_TEXT
         ) { engine.setMePanelVisible(false) }
+        header.addView(title)
         header.addView(lockIcon)
+        header.addView(collapseIcon)
         header.addView(closeIcon)
         root.addView(header)
 
-        val myIdBtn = context.hudButton(
-            "Мой ID: не задан",
-            OverlayColors.BODY_BG,
-            OverlayColors.CYAN_STROKE,
-            OverlayColors.CYAN_TEXT,
-            textSizeSp = 10.5f,
-            heightDp = 32
-        ) {
-            onRequestNumericInput("Мой ID (панель ME)", engine.state.value.settings.myPlayerId, "СОХРАНИТЬ") { entered ->
-                engine.setMyPlayerId(entered)
+        val idRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = context.roundedBg(OverlayColors.BODY_BG, OverlayColors.CYAN_STROKE, 1, 8)
+            setPadding(context.dp(7), context.dp(4), context.dp(5), context.dp(4))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = context.dp(2)
+                bottomMargin = context.dp(5)
             }
         }
-        root.addView(myIdBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, context.dp(32)).apply {
-            bottomMargin = context.dp(5)
-        })
+        val idStatusText = TextView(context).apply {
+            text = "ID: не найден"
+            setTextColor(Color.parseColor(OverlayColors.AMBER_TEXT))
+            textSize = 10f
+            typeface = Typeface.DEFAULT_BOLD
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val idZoneBtn = context.hudButton(
+            "ЗОНА ID",
+            OverlayColors.EMERALD_BG,
+            OverlayColors.EMERALD_STROKE,
+            OverlayColors.EMERALD_TEXT,
+            textSizeSp = 9.2f,
+            heightDp = 28
+        ) {
+            engine.setMyIdZoneSelectorActive(true)
+        }
+        idRow.addView(idStatusText)
+        idRow.addView(idZoneBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, context.dp(28)))
+        root.addView(idRow)
 
         val scroll = ScrollView(context).apply {
             isVerticalScrollBarEnabled = false
@@ -277,16 +301,16 @@ class SecondaryOverlayPanels(
 
         addTwoColRow(
             grid,
-            context.hudButton("SLAP") { runMeIdCommand("/slap", CommandType.SLAP) { "/slap $it" } },
-            context.hudButton("SPAWN") { runMeIdCommand("/spawn", CommandType.SPAWN) { "/spawn $it" } }
+            context.hudButton("SLAP") { runMeIdCommand(CommandType.SLAP) { "/slap $it" } },
+            context.hudButton("SPAWN") { runMeIdCommand(CommandType.SPAWN) { "/spawn $it" } }
         )
         addTwoColRow(
             grid,
             context.hudButton("HP", OverlayColors.EMERALD_BG, OverlayColors.EMERALD_STROKE, OverlayColors.EMERALD_TEXT) {
-                runMeIdCommand("/hp", CommandType.HP) { "/hp $it 100" }
+                runMeIdCommand(CommandType.HP) { "/hp $it 100" }
             },
             context.hudButton("ARM", OverlayColors.CYAN_BG, OverlayColors.CYAN_STROKE, OverlayColors.CYAN_TEXT) {
-                runMeIdCommand("/arm", CommandType.ARM) { "/arm $it 100" }
+                runMeIdCommand(CommandType.ARM) { "/arm $it 100" }
             }
         )
         addTwoColRow(
@@ -308,8 +332,9 @@ class SecondaryOverlayPanels(
         scroll.addView(grid)
         root.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
 
-        val resizeGrip = context.addFooterResizeRow(root, "Команды на себя")
-        return MeHolder(root, header, lockIcon, myIdBtn, scroll, resizeGrip)
+        val resizeGrip = context.addFooterResizeRow(root, "Авто-ID из зоны")
+        val footerView = root.getChildAt(root.childCount - 1)
+        return MeHolder(root, header, title, lockIcon, collapseIcon, closeIcon, idRow, idStatusText, idZoneBtn, scroll, footerView, resizeGrip)
     }
 
     private fun syncMePanel(state: SessionUiState) {
@@ -319,12 +344,19 @@ class SecondaryOverlayPanels(
             return
         }
         val pl = state.settings.mePanelPlacement
+        val collapsed = pl.collapsed
         val (sw, sh) = getScreenSize()
-        val widthPx = context.dp((pl.widthDp.takeIf { it > 0 } ?: 232).coerceIn(170, 560))
-            .coerceAtMost((sw * 0.92f).toInt())
-        val heightPx = if (pl.heightDp > 0) {
+        val widthPx = if (collapsed) {
+            WindowManager.LayoutParams.WRAP_CONTENT
+        } else {
+            context.dp((pl.widthDp.takeIf { it > 0 } ?: 232).coerceIn(170, 560))
+                .coerceAtMost((sw * 0.92f).toInt())
+        }
+        val heightPx = if (collapsed || pl.heightDp <= 0) {
+            WindowManager.LayoutParams.WRAP_CONTENT
+        } else {
             context.dp(pl.heightDp.coerceIn(145, 560)).coerceAtMost((sh * 0.86f).toInt())
-        } else WindowManager.LayoutParams.WRAP_CONTENT
+        }
 
         val holder = meHolder ?: createMeHolder().also { created ->
             val params = WindowManager.LayoutParams(
@@ -350,14 +382,26 @@ class SecondaryOverlayPanels(
             if (pl.locked) OverlayColors.PANEL_BORDER_LOCKED else OverlayColors.PANEL_BORDER,
             2, 12
         )
+        val myId = state.settings.myPlayerId
+        holder.title.text = if (collapsed && myId.isNotEmpty()) "ME ($myId)" else "ME"
         holder.lockIcon.setImageResource(if (pl.locked) R.drawable.ic_ov_lock else R.drawable.ic_ov_unlock)
         holder.lockIcon.setColorFilter(Color.parseColor(if (pl.locked) OverlayColors.AMBER_TEXT else OverlayColors.TILE_TEXT))
-        val myId = state.settings.myPlayerId
-        holder.myIdBtn.text = if (myId.isNotEmpty()) "Мой ID: $myId" else "Мой ID: нажмите"
+        holder.lockIcon.visibility = if (collapsed) View.GONE else View.VISIBLE
+        holder.closeIcon.visibility = if (collapsed) View.GONE else View.VISIBLE
+        holder.collapseIcon.setImageResource(if (collapsed) R.drawable.ic_ov_expand else R.drawable.ic_ov_collapse)
+        holder.idRow.visibility = if (collapsed) View.GONE else View.VISIBLE
+        holder.scroll.visibility = if (collapsed) View.GONE else View.VISIBLE
+        holder.footerView.visibility = if (collapsed) View.GONE else View.VISIBLE
+
+        holder.idStatusText.text = if (myId.isNotEmpty()) "ID: $myId" else "ID: не найден"
+        holder.idStatusText.setTextColor(
+            Color.parseColor(if (myId.isNotEmpty()) OverlayColors.EMERALD_TEXT else OverlayColors.AMBER_TEXT)
+        )
 
         val params = meParams ?: return
-        val estH = if (heightPx > 0) heightPx else context.dp(278)
-        val (cx, cy) = clampPlacementPx((pl.x * sw).toInt(), (pl.y * sh).toInt(), widthPx, estH, sw, sh, state)
+        val estW = if (collapsed) context.dp(88) else widthPx
+        val estH = if (collapsed) context.dp(40) else if (heightPx > 0) heightPx else context.dp(278)
+        val (cx, cy) = clampPlacementPx((pl.x * sw).toInt(), (pl.y * sh).toInt(), estW, estH, sw, sh, state)
         if (params.width != widthPx || params.height != heightPx || abs(params.x - cx) > 1 || abs(params.y - cy) > 1) {
             params.width = widthPx
             params.height = heightPx
@@ -384,7 +428,10 @@ class SecondaryOverlayPanels(
         val root: LinearLayout,
         val header: LinearLayout,
         val lockIcon: ImageView,
+        val collapseIcon: ImageView,
+        val closeIcon: ImageView,
         val scroll: ScrollView,
+        val footerView: View,
         val resizeGrip: ImageView
     )
 
@@ -416,7 +463,7 @@ class SecondaryOverlayPanels(
         val header = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 0, 0, context.dp(5))
+            setPadding(0, 0, 0, context.dp(3))
         }
         header.addView(TextView(context).apply {
             text = "АДМИН"
@@ -426,6 +473,7 @@ class SecondaryOverlayPanels(
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         })
         val lockIcon = context.iconChip(R.drawable.ic_ov_unlock, "Закрепить") { engine.toggleAdminPanelLocked() }
+        val collapseIcon = context.iconChip(R.drawable.ic_ov_collapse, "Спрятать АДМИН") { engine.toggleAdminPanelCollapsed() }
         val closeIcon = context.iconChip(
             R.drawable.ic_ov_close, "Закрыть АДМИН",
             bgHex = OverlayColors.CRIMSON_BG,
@@ -433,6 +481,7 @@ class SecondaryOverlayPanels(
             tintHex = OverlayColors.CRIMSON_TEXT
         ) { engine.setAdminPanelVisible(false) }
         header.addView(lockIcon)
+        header.addView(collapseIcon)
         header.addView(closeIcon)
         root.addView(header)
 
@@ -475,7 +524,8 @@ class SecondaryOverlayPanels(
         root.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
 
         val resizeGrip = context.addFooterResizeRow(root, "Цифровой ввод ID")
-        return AdminHolder(root, header, lockIcon, scroll, resizeGrip)
+        val footerView = root.getChildAt(root.childCount - 1)
+        return AdminHolder(root, header, lockIcon, collapseIcon, closeIcon, scroll, footerView, resizeGrip)
     }
 
     private fun syncAdminPanel(state: SessionUiState) {
@@ -485,12 +535,19 @@ class SecondaryOverlayPanels(
             return
         }
         val pl = state.settings.adminPanelPlacement
+        val collapsed = pl.collapsed
         val (sw, sh) = getScreenSize()
-        val widthPx = context.dp((pl.widthDp.takeIf { it > 0 } ?: 248).coerceIn(180, 560))
-            .coerceAtMost((sw * 0.92f).toInt())
-        val heightPx = if (pl.heightDp > 0) {
+        val widthPx = if (collapsed) {
+            WindowManager.LayoutParams.WRAP_CONTENT
+        } else {
+            context.dp((pl.widthDp.takeIf { it > 0 } ?: 248).coerceIn(180, 560))
+                .coerceAtMost((sw * 0.92f).toInt())
+        }
+        val heightPx = if (collapsed || pl.heightDp <= 0) {
+            WindowManager.LayoutParams.WRAP_CONTENT
+        } else {
             context.dp(pl.heightDp.coerceIn(145, 560)).coerceAtMost((sh * 0.86f).toInt())
-        } else WindowManager.LayoutParams.WRAP_CONTENT
+        }
 
         val holder = adminHolder ?: createAdminHolder().also { created ->
             val params = WindowManager.LayoutParams(
@@ -518,10 +575,16 @@ class SecondaryOverlayPanels(
         )
         holder.lockIcon.setImageResource(if (pl.locked) R.drawable.ic_ov_lock else R.drawable.ic_ov_unlock)
         holder.lockIcon.setColorFilter(Color.parseColor(if (pl.locked) OverlayColors.AMBER_TEXT else OverlayColors.TILE_TEXT))
+        holder.lockIcon.visibility = if (collapsed) View.GONE else View.VISIBLE
+        holder.closeIcon.visibility = if (collapsed) View.GONE else View.VISIBLE
+        holder.collapseIcon.setImageResource(if (collapsed) R.drawable.ic_ov_expand else R.drawable.ic_ov_collapse)
+        holder.scroll.visibility = if (collapsed) View.GONE else View.VISIBLE
+        holder.footerView.visibility = if (collapsed) View.GONE else View.VISIBLE
 
         val params = adminParams ?: return
-        val estH = if (heightPx > 0) heightPx else context.dp(246)
-        val (cx, cy) = clampPlacementPx((pl.x * sw).toInt(), (pl.y * sh).toInt(), widthPx, estH, sw, sh, state)
+        val estW = if (collapsed) context.dp(106) else widthPx
+        val estH = if (collapsed) context.dp(40) else if (heightPx > 0) heightPx else context.dp(246)
+        val (cx, cy) = clampPlacementPx((pl.x * sw).toInt(), (pl.y * sh).toInt(), estW, estH, sw, sh, state)
         if (params.width != widthPx || params.height != heightPx || abs(params.x - cx) > 1 || abs(params.y - cy) > 1) {
             params.width = widthPx
             params.height = heightPx
@@ -547,7 +610,9 @@ class SecondaryOverlayPanels(
     private class SpecHolder(
         val root: LinearLayout,
         val header: LinearLayout,
+        val title: TextView,
         val lockIcon: ImageView,
+        val collapseIcon: ImageView,
         val targetText: TextView,
         val chatBannerRow: LinearLayout,
         val chatBannerText: TextView,
@@ -557,6 +622,7 @@ class SecondaryOverlayPanels(
         val punishContainer: LinearLayout,
         val punishTabRow: LinearLayout,
         val punishList: LinearLayout,
+        val footerView: View,
         val resizeGrip: ImageView
     )
 
@@ -571,17 +637,20 @@ class SecondaryOverlayPanels(
         val header = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 0, 0, context.dp(4))
+            setPadding(0, 0, 0, context.dp(3))
         }
-        header.addView(TextView(context).apply {
+        val title = TextView(context).apply {
             text = "ДЕЙСТВИЯ"
             setTextColor(Color.parseColor(OverlayColors.CYAN_TEXT))
             textSize = 11f
             typeface = Typeface.DEFAULT_BOLD
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        })
+        }
         val lockIcon = context.iconChip(R.drawable.ic_ov_unlock, "Закрепить") { engine.togglePanel2Locked() }
+        val collapseIcon = context.iconChip(R.drawable.ic_ov_collapse, "Спрятать ДЕЙСТВИЯ") { engine.togglePanel2Collapsed() }
+        header.addView(title)
         header.addView(lockIcon)
+        header.addView(collapseIcon)
         root.addView(header)
 
         val targetText = TextView(context).apply {
@@ -705,7 +774,8 @@ class SecondaryOverlayPanels(
         root.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
 
         val resizeGrip = context.addFooterResizeRow(root, "Слежка за игроком")
-        return SpecHolder(root, header, lockIcon, targetText, chatBannerRow, chatBannerText, chatBannerBtn, scroll, punishBtn, punishContainer, punishTabRow, punishList, resizeGrip)
+        val footerView = root.getChildAt(root.childCount - 1)
+        return SpecHolder(root, header, title, lockIcon, collapseIcon, targetText, chatBannerRow, chatBannerText, chatBannerBtn, scroll, punishBtn, punishContainer, punishTabRow, punishList, footerView, resizeGrip)
     }
 
     private fun renderPunishMenuIfNeeded(holder: SpecHolder, templates: List<PunishmentTemplate>, targetId: Int) {
@@ -777,12 +847,19 @@ class SecondaryOverlayPanels(
         }
 
         val pl = state.settings.panel2Placement
+        val collapsed = pl.collapsed
         val (sw, sh) = getScreenSize()
-        val widthPx = context.dp((pl.widthDp.takeIf { it > 0 } ?: 236).coerceIn(190, 560))
-            .coerceAtMost((sw * 0.92f).toInt())
-        val heightPx = if (pl.heightDp > 0) {
+        val widthPx = if (collapsed) {
+            WindowManager.LayoutParams.WRAP_CONTENT
+        } else {
+            context.dp((pl.widthDp.takeIf { it > 0 } ?: 236).coerceIn(190, 560))
+                .coerceAtMost((sw * 0.92f).toInt())
+        }
+        val heightPx = if (collapsed || pl.heightDp <= 0) {
+            WindowManager.LayoutParams.WRAP_CONTENT
+        } else {
             context.dp(pl.heightDp.coerceIn(160, 560)).coerceAtMost((sh * 0.86f).toInt())
-        } else WindowManager.LayoutParams.WRAP_CONTENT
+        }
 
         val holder = specHolder ?: createSpecHolder().also { created ->
             val params = WindowManager.LayoutParams(
@@ -808,23 +885,33 @@ class SecondaryOverlayPanels(
             if (pl.locked) OverlayColors.PANEL_BORDER_LOCKED else OverlayColors.PANEL_BORDER_ACTIVE,
             2, 12
         )
+        holder.title.text = if (collapsed) "СПЕК ($targetId)" else "ДЕЙСТВИЯ"
         holder.lockIcon.setImageResource(if (pl.locked) R.drawable.ic_ov_lock else R.drawable.ic_ov_unlock)
         holder.lockIcon.setColorFilter(Color.parseColor(if (pl.locked) OverlayColors.AMBER_TEXT else OverlayColors.TILE_TEXT))
+        holder.lockIcon.visibility = if (collapsed) View.GONE else View.VISIBLE
+        holder.collapseIcon.setImageResource(if (collapsed) R.drawable.ic_ov_expand else R.drawable.ic_ov_collapse)
+        holder.targetText.visibility = if (collapsed) View.GONE else View.VISIBLE
+        holder.scroll.visibility = if (collapsed) View.GONE else View.VISIBLE
+        holder.footerView.visibility = if (collapsed) View.GONE else View.VISIBLE
+
         val nick = state.activeSpecNick ?: "Игрок"
         holder.targetText.text = "$nick  •  ID: $targetId"
 
-        val waitingChat = state.pendingCommand != null && !state.chatInputActive
+        val waitingChat = !collapsed && state.pendingCommand != null && !state.chatInputActive
         holder.chatBannerRow.visibility = if (waitingChat) View.VISIBLE else View.GONE
         if (waitingChat) {
             holder.chatBannerText.text = state.chatPromptMessage ?: "Открой чат: ${state.pendingCommand}"
             holder.chatBannerBtn.visibility = if (state.settings.autoClickEnabled) View.VISIBLE else View.GONE
         }
 
-        renderPunishMenuIfNeeded(holder, state.settings.punishmentTemplates, targetId)
+        if (!collapsed) {
+            renderPunishMenuIfNeeded(holder, state.settings.punishmentTemplates, targetId)
+        }
 
         val params = specParams ?: return
-        val estH = if (heightPx > 0) heightPx else context.dp(265)
-        val (cx, cy) = clampPlacementPx((pl.x * sw).toInt(), (pl.y * sh).toInt(), widthPx, estH, sw, sh, state)
+        val estW = if (collapsed) context.dp(110) else widthPx
+        val estH = if (collapsed) context.dp(40) else if (heightPx > 0) heightPx else context.dp(265)
+        val (cx, cy) = clampPlacementPx((pl.x * sw).toInt(), (pl.y * sh).toInt(), estW, estH, sw, sh, state)
         if (params.width != widthPx || params.height != heightPx || abs(params.x - cx) > 1 || abs(params.y - cy) > 1) {
             params.width = widthPx
             params.height = heightPx

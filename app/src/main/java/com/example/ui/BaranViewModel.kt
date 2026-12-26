@@ -219,6 +219,18 @@ class BaranViewModel(application: Application) : AndroidViewModel(application) {
         showMessage("Выделите зону чата прямо поверх игры")
     }
 
+    fun openMyIdZoneSelector() {
+        val ctx = getApplication<Application>()
+        refreshPermissions()
+        if (!runCatching { Settings.canDrawOverlays(ctx) }.getOrDefault(false)) {
+            showMessage("Сначала разрешите показ поверх окон")
+            openOverlayPermissionSettings()
+            return
+        }
+        BaranOverlayService.openMyIdZoneSelector(ctx)
+        showMessage("Выделите маленькую зону, где написан ваш ID")
+    }
+
     fun openAutoClickSetup() {
         val ctx = getApplication<Application>()
         refreshPermissions()

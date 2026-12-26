@@ -84,7 +84,7 @@ fun SettingsScreen(
     state: SessionUiState,
     history: List<ReportHistoryEntity>,
     onUpdateSettings: ((BaranSettings) -> BaranSettings) -> Unit,
-    onSetMyPlayerId: (String) -> Unit,
+    onOpenMyIdZoneSelector: () -> Unit,
     onSelectPreset: (String) -> Unit,
     onAddPreset: (title: String, text: String, enterSpec: Boolean) -> Unit,
     onTogglePresetSpec: (presetId: String, enterSpec: Boolean) -> Unit,
@@ -189,7 +189,7 @@ fun SettingsScreen(
                     OutlinedTextField(
                         value = newText,
                         onValueChange = { newText = it },
-                        label = { Text("Текст ответа (/ans ID ...)") },
+                        label = { Text("Текст ответа (/pm ID ...)") },
                         modifier = Modifier.fillMaxWidth().testTag("preset_text_input"),
                         shape = RoundedCornerShape(12.dp),
                         colors = OutlinedTextFieldDefaults.colors(
@@ -274,35 +274,45 @@ fun SettingsScreen(
             }
         }
 
-        // 2.5 My ID for ME panel
+        // 2.5 My ID small zone reader for ME panel
         item {
             SectionHeader(
-                title = "Мой ID (панель ME)",
-                subtitle = "Используется для кнопок SLAP, SPAWN, HP и ARM в панели ME"
+                title = "Зона моего ID (панель ME)",
+                subtitle = "Выделите маленькую область с вашим ником, датой и ID"
             )
         }
         item {
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = ObsidianSurface,
-                border = BorderStroke(1.dp, ObsidianBorder)
+                border = BorderStroke(1.dp, if (s.myPlayerId.isNotEmpty()) SignalEmerald.copy(alpha = 0.45f) else ObsidianBorder)
             ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = s.myPlayerId,
-                        onValueChange = onSetMyPlayerId,
-                        label = { Text("Мой игровой ID (только цифры)") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.fillMaxWidth().testTag("my_player_id_input"),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = SignalCyan,
-                            unfocusedBorderColor = ObsidianBorder,
-                            focusedTextColor = InkPrimary,
-                            unfocusedTextColor = InkPrimary
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = if (s.myPlayerId.isNotEmpty()) "Обнаружен ID: ${s.myPlayerId}" else "ID пока не обнаружен",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = if (s.myPlayerId.isNotEmpty()) SignalEmerald else AmberBright,
+                            fontWeight = FontWeight.Bold
                         )
-                    )
+                        StatusPill(
+                            label = if (s.myIdZoneConfigured) "ЗОНА ЗАДАНА" else "НЕ НАСТРОЕНА",
+                            activeColor = if (s.myIdZoneConfigured) SignalCyan else InkMuted,
+                            containerColor = ObsidianSurfaceHigh
+                        )
+                    }
+                    Button(
+                        onClick = onOpenMyIdZoneSelector,
+                        modifier = Modifier.fillMaxWidth().height(46.dp).testTag("select_my_id_zone_button"),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = SignalEmeraldContainer, contentColor = SignalEmerald)
+                    ) {
+                        Text("Выбрать зону ID поверх игры", fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }

@@ -105,26 +105,35 @@ class BaranToolsEngineTest {
         engine.sendCustomReply(specPreset.id)
         assertTrue(sent.isEmpty())
 
-        // 1st chat open -> /ans sent automatically
+        // 1st chat open -> /pm sent automatically
         engine.onChatInputOpened()
-        assertEquals(listOf("/ans 125 Уже иду на помощь!"), sent)
+        assertEquals(listOf("/pm 125 Уже иду на помощь!"), sent)
         assertEquals(ReportStatus.ANS_SENT_WAITING_CHAT_REOPEN, engine.state.value.primaryReport?.status)
         assertFalse(engine.state.value.panel2Visible)
 
         // 2nd chat open -> /sp 125 sent automatically
         engine.onChatInputClosed()
         engine.onChatInputOpened()
-        assertEquals(listOf("/ans 125 Уже иду на помощь!", "/sp 125"), sent)
+        assertEquals(listOf("/pm 125 Уже иду на помощь!", "/sp 125"), sent)
         assertTrue(engine.state.value.panel2Visible)
 
-        // Preset WITHOUT spec -> sends /ans only and completes report
+        // Preset WITHOUT spec -> sends /pm only and completes report
         engine.ingestRawLine("Ivan_One[77]: вопрос")
         val r2 = engine.state.value.queue.last()
         engine.onChatInputClosed()
         engine.sendCustomReply(noSpecPreset.id, r2.queueId)
         engine.onChatInputOpened()
-        assertEquals("/ans 77 Напишите жалобу на форум.", sent.last())
+        assertEquals("/pm 77 Напишите жалобу на форум.", sent.last())
         assertEquals(ReportStatus.COMPLETED, engine.state.value.queue.last().status)
+    }
+
+    @Test
+    fun extractOwnPlayerId_handlesNickDateAndIdFormats() {
+        assertEquals("229", ReportParser.extractOwnPlayerId("Viktor_Baran 26.12.2026 ID: 229"))
+        assertEquals("40", ReportParser.extractOwnPlayerId("26.12 14:30 ID: (40)"))
+        assertEquals("17", ReportParser.extractOwnPlayerId("Admin_One[17] 26.12.2026"))
+        assertEquals("312", ReportParser.extractOwnPlayerId("Ник: Player ID 312"))
+        assertNull(ReportParser.extractOwnPlayerId("26.12.2026 14:30"))
     }
 
     @Test

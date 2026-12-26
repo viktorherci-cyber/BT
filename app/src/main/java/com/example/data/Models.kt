@@ -4,7 +4,7 @@ import java.util.UUID
 
 enum class ReportStatus(val labelRu: String) {
     PENDING("Новый репорт"),
-    ACCEPTED_WAITING_ANS("Ждёт чат (/ans)"),
+    ACCEPTED_WAITING_ANS("Ждёт чат (/pm)"),
     ANS_SENT_WAITING_CHAT_REOPEN("Откройте чат для /sp"),
     SP_READY_CONFIRM("Ждёт чат (/sp)"),
     SP_SENT_QUICK_ACTIONS("В слежке"),
@@ -19,7 +19,7 @@ enum class PanelSize(val labelRu: String, val scaleFactor: Float) {
 }
 
 enum class CommandType(val labelRu: String) {
-    ANS("/ans"),
+    ANS("/pm"),
     SP("/sp"),
     SPOFF("/spoff"),
     SLAP("/slap"),
@@ -154,6 +154,14 @@ data class NormalizedRect(
         return NormalizedRect(safeL, safeT, safeW, safeH)
     }
 
+    fun clampedSmall(): NormalizedRect {
+        val safeW = width.coerceIn(0.05f, 0.65f)
+        val safeH = height.coerceIn(0.035f, 0.45f)
+        val safeL = left.coerceIn(0f, 1f - safeW)
+        val safeT = top.coerceIn(0f, 1f - safeH)
+        return NormalizedRect(safeL, safeT, safeW, safeH)
+    }
+
     fun intersects(other: NormalizedRect, padding: Float = 0.01f): Boolean {
         return left < (other.right + padding) &&
             (right + padding) > other.left &&
@@ -217,6 +225,8 @@ data class BaranSettings(
     val autoClickDelayMs: Int = DEFAULT_AUTOCLICK_DELAY_MS,
     val mePanelVisible: Boolean = false,
     val adminPanelVisible: Boolean = false,
+    val myIdZone: NormalizedRect = DEFAULT_MY_ID_ZONE,
+    val myIdZoneConfigured: Boolean = false,
     val detectionZone: NormalizedRect = DEFAULT_DETECTION_ZONE,
     val panel1Placement: PanelPlacement = DEFAULT_PANEL_1,
     val panel2Placement: PanelPlacement = DEFAULT_PANEL_2,
@@ -244,6 +254,12 @@ data class BaranSettings(
         )
         val DEFAULT_AUTOCLICK_CHAT_POINT = NormalizedPoint(x = 0.22f, y = 0.72f)
         val DEFAULT_AUTOCLICK_INPUT_POINT = NormalizedPoint(x = 0.48f, y = 0.88f)
+        val DEFAULT_MY_ID_ZONE = NormalizedRect(
+            left = 0.72f,
+            top = 0.02f,
+            width = 0.25f,
+            height = 0.11f
+        )
         val DEFAULT_DETECTION_ZONE = NormalizedRect(
             left = 0.03f,
             top = 0.56f,
@@ -320,6 +336,7 @@ data class SessionUiState(
     val accessibilityConnected: Boolean = false,
     val customKeyboardConnected: Boolean = false,
     val zoneSelectorActive: Boolean = false,
+    val myIdZoneSelectorActive: Boolean = false,
     val autoClickSetupActive: Boolean = false,
     val lastForegroundPackage: String? = null,
     val lastScannedPreview: String? = null,

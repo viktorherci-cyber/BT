@@ -215,10 +215,12 @@ object ReportParser {
         return "$normNick|$playerId|$normText"
     }
 
-    fun buildAnsCommand(playerId: Int, template: String): String {
+    fun buildPmCommand(playerId: Int, template: String): String {
         val cleanTemplate = template.trim()
-        return if (cleanTemplate.isEmpty()) "" else "/ans $playerId $cleanTemplate"
+        return if (cleanTemplate.isEmpty()) "" else "/pm $playerId $cleanTemplate"
     }
+
+    fun buildAnsCommand(playerId: Int, template: String): String = buildPmCommand(playerId, template)
 
     fun buildSpCommand(playerId: Int): String = "/sp $playerId"
 
@@ -227,4 +229,39 @@ object ReportParser {
     fun buildSlapCommand(playerId: Int): String = "/slap $playerId"
 
     fun buildSpawnCommand(playerId: Int): String = "/spawn $playerId"
+
+    private val OWN_ID_LABEL_REGEX = Regex(
+        pattern = """(?:\bID\b|\bид\b|№)\s*[:=\-]?\s*\(?\s*(\d{1,5})\s*\)?""",
+        option = RegexOption.IGNORE_CASE
+    )
+    private val OWN_ID_BRACKET_REGEX = Regex(
+        pattern = """(?:\[|\()\s*(\d{1,5})\s*(?:\]|\))"""
+    )
+    private val DATE_OR_TIME_REGEX = Regex(
+        pattern = """\b\d{1,2}[./:-]\d{1,2}(?:[./:-]\d{2,4})?\b"""
+    )
+
+    /**
+     * Extracts the player's own ID from text inside the user-selected small ID zone
+     * (usually contains nick, date, and "ID: 229" or "ID: (229)").
+     */
+    fun extractOwnPlayerId(rawText: String): String? {
+        if (rawText.isBlank()) return null
+        val normalized = rawText.replace('\u00A0', ' ').trim()
+
+        // Priority 1: explicit "ID: 229" / "ID: (229)" / "ИД 229"
+        OWN_ID_LABEL_REGEX.find(normalized)?.groupValues?.getOrNull(1)?.let { digits ->
+            if (digits.toIntOrNull() != null) return digits
+        }
+
+        // Strip dates/times (e.g. 26.12.2026, 14:15) before fallback checks
+        val withoutDates = normalized.replace(DATE_OR_TIME_REGEX, " ").trim()
+
+        // Priority 2: bracketed/parenthesized ID like "Nick (229)" or "Nick[229]"
+        OWN_ID_BRACKET_REGEX.find(withoutDates)?.groupValues?.getOrNull(1)?.let { digits ->
+            if (digits.toIntOrNull() != null) return digits
+        }
+
+        return null
+    }
 }

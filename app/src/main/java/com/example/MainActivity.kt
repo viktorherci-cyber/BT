@@ -223,7 +223,7 @@ fun BaranToolsApp(viewModel: BaranViewModel) {
                                 state = state,
                                 history = history,
                                 onUpdateSettings = viewModel::updateSettings,
-                                onSetMyPlayerId = viewModel::setMyPlayerId,
+                                onOpenMyIdZoneSelector = viewModel::openMyIdZoneSelector,
                                 onSelectPreset = viewModel::selectReplyPreset,
                                 onAddPreset = viewModel::addReplyPreset,
                                 onTogglePresetSpec = viewModel::toggleReplyPresetSpec,

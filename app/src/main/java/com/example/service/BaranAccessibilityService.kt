@@ -16,6 +16,7 @@ import com.example.BaranApplication
 import com.example.data.BaranSessionEngine
 import com.example.data.NormalizedPoint
 import com.example.data.NormalizedRect
+import com.example.data.ReportParser
 
 /**
  * Android AccessibilityService providing:
@@ -71,11 +72,15 @@ class BaranAccessibilityService : AccessibilityService() {
 
         val screenSize = getScreenSize()
         val zonePx = toPixelRect(settings.detectionZone, screenSize.first, screenSize.second)
+        val myIdZonePx = if (settings.myIdZoneConfigured) {
+            toPixelRect(settings.myIdZone, screenSize.first, screenSize.second)
+        } else null
         val scanFullScreen = settings.scanFullScreen
 
         var foundEditable = false
         var scannedChatNodes = 0
         val candidateLines = LinkedHashSet<String>()
+        val myIdCandidates = ArrayList<String>()
 
         event.text?.forEach { cs ->
             val t = cs?.toString()?.trim()
@@ -85,23 +90,42 @@ class BaranAccessibilityService : AccessibilityService() {
         }
 
         val roots = collectActiveRoots(event)
+        val tmpBounds = Rect()
         roots.forEach { root ->
             traverseNodes(root, zonePx, scanFullScreen) { node, inZone, isEditable ->
                 if (isEditable) foundEditable = true
                 val text = node.text?.toString()?.trim()
+                val desc = node.contentDescription?.toString()?.trim()
+
+                if (myIdZonePx != null && (!text.isNullOrEmpty() || !desc.isNullOrEmpty())) {
+                    node.getBoundsInScreen(tmpBounds)
+                    if (!tmpBounds.isEmpty && Rect.intersects(tmpBounds, myIdZonePx)) {
+                        if (!text.isNullOrEmpty()) myIdCandidates.add(text)
+                        if (!desc.isNullOrEmpty()) myIdCandidates.add(desc)
+                    }
+                }
+
                 if (!text.isNullOrEmpty() && (scanFullScreen || inZone)) {
                     scannedChatNodes++
                     if (hasReportShape(text)) {
                         candidateLines.add(text)
                     }
                 }
-                val desc = node.contentDescription?.toString()?.trim()
                 if (!desc.isNullOrEmpty() && (scanFullScreen || inZone)) {
                     if (hasReportShape(desc)) {
                         scannedChatNodes++
                         candidateLines.add(desc)
                     }
                 }
+            }
+        }
+
+        if (myIdZonePx != null && myIdCandidates.isNotEmpty()) {
+            val combined = myIdCandidates.joinToString(" ")
+            val detectedId = myIdCandidates.firstNotNullOfOrNull { ReportParser.extractOwnPlayerId(it) }
+                ?: ReportParser.extractOwnPlayerId(combined)
+            if (detectedId != null) {
+                engine.setMyPlayerId(detectedId)
             }
         }
 
