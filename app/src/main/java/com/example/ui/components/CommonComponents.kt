@@ -69,7 +69,7 @@ fun BaranEmblem(size: Dp = 44.dp, modifier: Modifier = Modifier) {
         border = BorderStroke(1.dp, AmberPrimary.copy(alpha = 0.55f))
     ) {
         Image(
-            painter = painterResource(id = R.drawable.ic_baran_emblem),
+            painter = painterResource(id = R.drawable.ic_baran_v2),
             contentDescription = "Эмблема Baran Tools",
             contentScale = ContentScale.Crop
         )
@@ -253,6 +253,7 @@ fun deliveryColor(delivery: CommandDeliveryState): Color = when (delivery) {
     CommandDeliveryState.PREPARED -> AmberBright
     CommandDeliveryState.BLOCKED_NO_CHAT -> SignalCrimson
     CommandDeliveryState.IGNORED_DUPLICATE -> AmberPrimary
+    CommandDeliveryState.IGNORED_FILTER -> SignalCrimson
     CommandDeliveryState.INFO -> InkSecondary
 }
 

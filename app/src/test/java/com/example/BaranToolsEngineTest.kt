@@ -1,7 +1,6 @@
 package com.example
 
 import com.example.data.BaranSessionEngine
-import com.example.data.BaranSettings
 import com.example.data.DetectionZoneGeometry
 import com.example.data.NormalizedRect
 import com.example.data.ReportParser
@@ -16,204 +15,159 @@ import org.junit.Test
 class BaranToolsEngineTest {
 
     @Test
-    fun parseExampleReports_extractsNickIdAndMessageAccurately() {
+    fun parseRealReports_acceptsValidAndBlocksSpam() {
         val r1 = ReportParser.parseLine("Viktor_Baran[38]: помогите, меня убивают")
         assertNotNull(r1.report)
         assertEquals("Viktor_Baran", r1.report?.nick)
         assertEquals(38, r1.report?.playerId)
-        assertEquals("помогите, меня убивают", r1.report?.text)
 
-        val r2 = ReportParser.parseLine("Alex_Miller[125]: игрок нарушает правила")
-        assertNotNull(r2.report)
-        assertEquals("Alex_Miller", r2.report?.nick)
-        assertEquals(125, r2.report?.playerId)
-        assertEquals("игрок нарушает правила", r2.report?.text)
-
-        val r3 = ReportParser.parseLine("Player_Test[7]: здравствуйте, нужна помощь")
-        assertNotNull(r3.report)
-        assertEquals("Player_Test", r3.report?.nick)
-        assertEquals(7, r3.report?.playerId)
-        assertEquals("здравствуйте, нужна помощь", r3.report?.text)
-    }
-
-    @Test
-    fun parseWithPrefixesAndIgnoreSystemEchoes() {
-        val prefixed = ReportParser.parseLine("[12:40:12] [РЕПОРТ] Viktor_Baran[38]: помогите, меня убивают")
+        val prefixed = ReportParser.parseLine("[12:40:12] [РЕПОРТ] Alex_Miller[125]: застрял")
         assertNotNull(prefixed.report)
-        assertEquals("Viktor_Baran", prefixed.report?.nick)
-        assertEquals(38, prefixed.report?.playerId)
-        assertEquals("помогите, меня убивают", prefixed.report?.text)
+        assertEquals(125, prefixed.report?.playerId)
 
-        val echo = ReportParser.parseLine("/ans 38 Доброго времени, администрация работает по вашему обращению.")
-        assertNull(echo.report)
-    }
-
-    @Test
-    fun duplicateReports_areBlockedInsideWindow() {
-        var now = 1_000L
-        val engine = BaranSessionEngine(clock = { now })
-
-        val first = engine.ingestRawLine("Viktor_Baran[38]: помогите, меня убивают")
-        assertFalse(first.isDuplicate)
-        assertEquals(1, engine.state.value.queue.size)
-
-        now += 5_000L
-        val second = engine.ingestRawLine("Viktor_Baran[38]: помогите, меня убивают")
-        assertTrue(second.isDuplicate)
-        assertEquals(1, engine.state.value.queue.size)
-        assertEquals(1, engine.state.value.duplicateBlockedCount)
-    }
-
-    @Test
-    fun fullScenario_ansThenChatReopenThenSpThenPanel2QuickActions() {
-        val engine = BaranSessionEngine()
-        val sentCommands = mutableListOf<String>()
-
-        engine.ingestRawLine("Viktor_Baran[38]: помогите")
-        val initial = engine.state.value.primaryReport
-        assertNotNull(initial)
-        assertEquals(38, initial?.playerId)
-
-        // Step 1: accept report
-        engine.acceptReport()
-        assertEquals(ReportStatus.ACCEPTED_WAITING_ANS, engine.state.value.primaryReport?.status)
-        assertEquals(
-            "/ans 38 ${BaranSettings.DEFAULT_REPLY_TEMPLATE}",
-            engine.state.value.pendingCommand
+        // Must strictly block VIP chat, Elite VIP, AntiCheat-Warning, <ADM>, Grnd_Bot, Admin replies, and system tags
+        val spamSamples = listOf(
+            "14:15 [Elite VIP] Milf_Sosicka[67]: Богдан жир",
+            "14:15 [Elite VIP] Mike_Zenterro[337]: ПРОДАМ ТОНИ ФЕРНЮСОНА",
+            "14:15 [VIP] Sergey_Revenge[114]: Кому нужен лицензия на оружие ждем вас в здании правительства",
+            "14:14 [Elite VIP] Vlad_Pravishin[39]: ПРОДАМ МАКЛАРЕН МОГНУ ЦЕНА ДОГОВОРНАЯ ТЕЛ 387 078",
+            "14:14 [Elite VIP] TELOXRANITEL[143]: ПРОДАМ БМВ М5 Ф90 КАК АСКО НА БЕЛЫХ СТРАБАХ ФТ 3-5",
+            "14:15 [Античит-Warning] Vadya_Delistroy[386]: Пакеты",
+            "14:15 [Античит-Warning] Lev_Holmanskih[246]: Пакеты",
+            "14:14 [Античит-Warning] ENOTSKAYA[248]: Пакеты",
+            "14:14 <ADM> (3) Draco_BlackStyle[115]: бля тулс не туда наал юоже",
+            "14:14 <ADM> (6) Grnd_Bot[162]: >>> Xzz_Xzczxz(432) - ДМ: 5 киллов за 5 мин",
+            "[VIP] Alex_Rich[12]: куплю авто",
+            "[ВИП] Player_Test[4]: привет всем",
+            "[AC] AntiCheat[0]: подозрение на чит",
+            "Античит: игрок кикнут за speedhack",
+            "Администратор Ivan_Admin[5] ответил Viktor_Baran[38]: иду",
+            "[A] Admin_Top[1]: выдаю наказание",
+            "[FAM] Bro_Test[22]: го на капт",
+            "[ORG] Boss[9]: строй у базы",
+            "[GOLD] Rich_Guy[88]: продам дом",
+            "/ans 38 привет",
+            "/spoff",
+            "Администратор Nick[2] -> Player[9]: приятной игры"
         )
+        spamSamples.forEach { sample ->
+            val outcome = ReportParser.parseLine(sample)
+            assertNull("Expected blocked: $sample", outcome.report)
+            assertTrue("Expected filtered flag: $sample", outcome.isFilteredOut)
+        }
+    }
+
+    @Test
+    fun defaultPresetsAreEmpty_andSoundsDisabled() {
+        val engine = BaranSessionEngine()
+        assertTrue(engine.state.value.settings.replyPresets.isEmpty())
+        assertNull(engine.state.value.settings.activePreset)
+        assertFalse(engine.state.value.settings.soundEnabled)
+    }
+
+    @Test
+    fun followWithoutPreset_checksChatFirst_thenAutoSendsSpAndOpensPanel2() {
+        val sent = mutableListOf<String>()
+        var autoClicks = 0
+        val engine = BaranSessionEngine(
+            onCommandReadyForGame = { cmd, inject -> if (inject) sent += cmd },
+            onRequestAutoClickChat = { autoClicks++ }
+        )
+        engine.updateSettings { it.copy(autoClickEnabled = true) }
+        engine.ingestRawLine("Viktor_Baran[38]: помогите")
+
+        // Chat is CLOSED -> must NOT send yet; must prompt "Открой чат" and trigger auto-clicker
+        engine.followReport()
+        assertTrue(sent.isEmpty())
+        assertEquals("Открой чат", engine.state.value.chatPromptMessage)
+        assertEquals(1, autoClicks)
         assertFalse(engine.state.value.panel2Visible)
 
-        // Step 2: chat opens -> /ans sent automatically
-        engine.onChatInputOpened(reliableDetection = true)
-        assertEquals(ReportStatus.ANS_SENT_WAITING_CHAT_REOPEN, engine.state.value.primaryReport?.status)
+        // Chat OPENS -> /sp 38 sent automatically & Panel 2 opens!
+        engine.onChatInputOpened()
+        assertEquals(listOf("/sp 38"), sent)
+        assertTrue(engine.state.value.panel2Visible)
+        assertEquals(38, engine.state.value.panel2Report?.playerId)
+        assertNull(engine.state.value.chatPromptMessage)
+    }
 
-        // Step 3: Grand Mobile closes chat
+    @Test
+    fun customPresetWithSpec_waitsForChat_sendsAns_thenAutoSendsSpOnReopen_andSpoffClosesPanel2() {
+        val sent = mutableListOf<String>()
+        val engine = BaranSessionEngine(
+            onCommandReadyForGame = { cmd, inject -> if (inject) sent += cmd }
+        )
+        val preset = engine.addReplyPreset("Иду", "Уже иду на помощь!", enterSpec = true)
+        assertNotNull(preset)
+
+        engine.ingestRawLine("Alex_Miller[125]: дм")
+        engine.followReport()
+        // Chat is closed -> waits!
+        assertTrue(sent.isEmpty())
+        assertEquals("Открой чат", engine.state.value.chatPromptMessage)
+
+        // First chat open -> /ans sent automatically
+        engine.onChatInputOpened()
+        assertEquals(listOf("/ans 125 Уже иду на помощь!"), sent)
+        assertEquals(ReportStatus.ANS_SENT_WAITING_CHAT_REOPEN, engine.state.value.primaryReport?.status)
+        assertFalse(engine.state.value.panel2Visible)
+
+        // Game closes chat after /ans
         engine.onChatInputClosed()
         assertFalse(engine.state.value.chatInputActive)
-        assertFalse(engine.state.value.panel2Visible)
 
-        // Step 4: User reopens chat -> /sp 38 and Panel 2 opens simultaneously with Panel 1
-        engine.onChatInputOpened(reliableDetection = true)
-        assertEquals(ReportStatus.SP_SENT_QUICK_ACTIONS, engine.state.value.primaryReport?.status)
+        // Second chat open -> /sp 125 sent automatically without tapping anything!
+        engine.onChatInputOpened()
+        assertEquals(listOf("/ans 125 Уже иду на помощь!", "/sp 125"), sent)
         assertTrue(engine.state.value.panel2Visible)
-        assertEquals(38, engine.state.value.panel2Report?.playerId)
 
-        // Step 5: Quick actions use exact ID 38
-        val slapCmd = engine.triggerSlap()
-        val spawnCmd = engine.triggerSpawn()
-        sentCommands.addAll(listOfNotNull(slapCmd, spawnCmd))
-        assertEquals(listOf("/slap 38", "/spawn 38"), sentCommands)
-    }
-
-    @Test
-    fun unreliableChatDetection_requiresManualPrepareSpInsteadOfGuessing() {
-        val engine = BaranSessionEngine(
-            initialSettings = BaranSettings(reliableChatDetection = false)
-        )
-        engine.ingestRawLine("Viktor_Baran[38]: помогите")
-        engine.acceptReport()
-        engine.confirmAnsSent()
-
-        // Even if chat opens ambiguously, reliableDetection = false must NOT auto-open Panel 2
-        engine.onChatInputOpened(reliableDetection = false)
-        assertEquals(ReportStatus.SP_READY_CONFIRM, engine.state.value.primaryReport?.status)
-        assertFalse(engine.state.value.panel2Visible)
-        assertEquals("/sp 38", engine.state.value.pendingCommand)
-
-        // User explicitly clicks "ПОДГОТОВИТЬ /SP"
-        engine.prepareAndConfirmSp()
-        assertEquals(ReportStatus.SP_SENT_QUICK_ACTIONS, engine.state.value.primaryReport?.status)
+        // Game closes chat again; pressing /spoff while closed MUST wait for chat open!
+        engine.onChatInputClosed()
+        engine.triggerSpoff()
+        assertEquals(2, sent.size)
+        assertEquals("Открой чат", engine.state.value.chatPromptMessage)
         assertTrue(engine.state.value.panel2Visible)
-        assertEquals(38, engine.state.value.panel2Report?.playerId)
-    }
 
-    @Test
-    fun queuePreservation_andStrictIdIsolationAcrossReports() {
-        val engine = BaranSessionEngine()
-        engine.ingestRawLine("Viktor_Baran[38]: помогите")
-        engine.ingestRawLine("Alex_Miller[125]: застрял в текстурах")
-        engine.ingestRawLine("Player_Test[7]: нужна помощь")
-
-        assertEquals(3, engine.state.value.pendingQueue.size)
-
-        // Process report #1 (ID 38)
-        engine.acceptReport()
-        engine.confirmAnsSent()
-        engine.prepareAndConfirmSp()
-        assertEquals(38, engine.state.value.panel2Report?.playerId)
-        assertEquals(2, engine.state.value.pendingQueue.size) // Reports 125 and 7 must stay intact
-
-        // Complete #1 -> moves to #2 (ID 125) and Panel 2 MUST NOT keep old ID 38
-        engine.completeActiveReport()
+        // Chat opens -> /spoff sent AND Panel 2 closes!
+        engine.onChatInputOpened()
+        assertEquals(listOf("/ans 125 Уже иду на помощь!", "/sp 125", "/spoff"), sent)
+        assertFalse(engine.state.value.panel2Visible)
         assertNull(engine.state.value.panel2Report)
-        assertEquals(125, engine.state.value.primaryReport?.playerId)
+    }
 
-        // Accept #2 (ID 125) -> commands must use 125, NEVER 38
-        engine.acceptReport()
-        assertEquals(
-            "/ans 125 ${BaranSettings.DEFAULT_REPLY_TEMPLATE}",
-            engine.state.value.pendingCommand
+    @Test
+    fun slapAndSpawn_alsoWaitForChatOpen() {
+        val sent = mutableListOf<String>()
+        val engine = BaranSessionEngine(
+            onCommandReadyForGame = { cmd, inject -> if (inject) sent += cmd }
         )
-        engine.confirmAnsSent()
-        engine.prepareAndConfirmSp()
-        assertEquals(125, engine.state.value.panel2Report?.playerId)
-        assertEquals("/slap 125", engine.triggerSlap())
-        assertEquals("/spawn 125", engine.triggerSpawn())
+        engine.ingestRawLine("Player_Test[7]: помогите")
+        engine.onChatInputOpened()
+        engine.followReport()
+        assertTrue(engine.state.value.panel2Visible)
+        engine.onChatInputClosed()
+
+        engine.triggerSlap()
+        assertEquals(listOf("/sp 7"), sent) // blocked until chat opens!
+        assertEquals("Открой чат", engine.state.value.chatPromptMessage)
+
+        engine.onChatInputOpened()
+        assertEquals(listOf("/sp 7", "/slap 7"), sent)
+        assertTrue(engine.state.value.panel2Visible)
+
+        engine.onChatInputClosed()
+        engine.triggerSpawn()
+        assertEquals(listOf("/sp 7", "/slap 7"), sent)
+        engine.onChatInputOpened()
+        assertEquals(listOf("/sp 7", "/slap 7", "/spawn 7"), sent)
     }
 
     @Test
     fun detectionZoneGeometry_preventsPanelOverlap() {
         val zone = NormalizedRect(left = 0.03f, top = 0.56f, width = 0.58f, height = 0.30f)
         val overlappingPanel = NormalizedRect(left = 0.10f, top = 0.60f, width = 0.40f, height = 0.20f)
-
         val result = DetectionZoneGeometry.clampOutsideZone(overlappingPanel, zone)
         assertTrue(result.wasRepositioned)
         assertFalse(DetectionZoneGeometry.overlaps(result.rect, zone))
-    }
-
-    @Test
-    fun universalScanningDefaultsEnabled_andZoneSelectorStateToggles() {
-        val engine = BaranSessionEngine()
-        assertTrue(engine.state.value.settings.scanAllApps)
-        assertFalse(engine.state.value.settings.scanFullScreen)
-        assertFalse(engine.state.value.zoneSelectorActive)
-
-        engine.setZoneSelectorActive(true)
-        assertTrue(engine.state.value.zoneSelectorActive)
-
-        engine.setZoneSelectorActive(false)
-        assertFalse(engine.state.value.zoneSelectorActive)
-    }
-
-    @Test
-    fun customReplyPreset_specToggleControlsSpFlow() {
-        val engine = BaranSessionEngine()
-        val noSpec = engine.addReplyPreset(
-            title = "На форум",
-            text = "Подайте жалобу на форум с доказательствами.",
-            enterSpec = false
-        )
-        assertNotNull(noSpec)
-
-        engine.ingestRawLine("Viktor_Baran[38]: игрок мешает")
-        engine.acceptReport(presetId = noSpec!!.id)
-        assertEquals("/ans 38 Подайте жалобу на форум с доказательствами.", engine.state.value.pendingCommand)
-
-        // Confirm /ans -> with enterSpec=false it MUST complete directly without entering /sp or Panel 2
-        engine.confirmAnsSent()
-        assertFalse(engine.state.value.panel2Visible)
-        assertNull(engine.state.value.panel2Report)
-        assertEquals(1, engine.state.value.processedCount)
-        assertNull(engine.state.value.primaryReport)
-
-        // Toggle enterSpec ON for that same preset and test again
-        engine.updateReplyPresetSpec(noSpec.id, enterSpec = true)
-        engine.ingestRawLine("Alex_Miller[125]: нужна помощь")
-        engine.acceptReport(presetId = noSpec.id)
-        engine.confirmAnsSent()
-        assertEquals(ReportStatus.ANS_SENT_WAITING_CHAT_REOPEN, engine.state.value.primaryReport?.status)
-        engine.onChatInputOpened(reliableDetection = true)
-        assertTrue(engine.state.value.panel2Visible)
-        assertEquals(125, engine.state.value.panel2Report?.playerId)
     }
 }

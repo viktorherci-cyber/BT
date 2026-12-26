@@ -3,32 +3,96 @@ package com.example.data
 import java.util.Locale
 
 /**
- * Deterministic parser for Grand Mobile report chat messages.
+ * Strict deterministic parser for Grand Mobile player reports.
  *
- * Examples supported:
+ * Accepts real reports:
  * - Viktor_Baran[38]: помогите, меня убивают
  * - Alex_Miller[125]: игрок нарушает правила
- * - Player_Test[7]: здравствуйте, нужна помощь
- * - [12:40:12] [РЕПОРТ] Viktor_Baran[38]: помогите, меня убивают
- * - Репорт от Alex_Miller [125] : застрял в текстурах
+ * - [12:40:12] [РЕПОРТ] Player_Test[7]: здравствуйте, нужна помощь
+ * - Репорт от Alex_Miller[125]: застрял в текстурах
+ *
+ * Strictly ignores non-report chats:
+ * - AntiCheat / Античит alerts
+ * - Other admins' replies & admin chat / punishment broadcasts
+ * - VIP chat / Premium / Gold / Sponsor / etc.
+ * - Family, org, faction, radio, news, ads, OOC/IC/RP/system messages
+ * - Unknown bracketed chat tags like [VIP], [A], [AC], [FAM], [ORG], [R], [F], [AD], etc.
  */
 object ReportParser {
 
-    // Matches optional prefix tags/timestamps, then Nick (Latin/Cyrillic/digits/._-),
-    // then [ID] (1..5 digits), then colon and report message body.
+    // Must start directly with Nick[ID]: message (after stripping timestamps and explicit report tags).
     private val REPORT_REGEX = Regex(
-        pattern = """(?:^|\s)([A-Za-zА-Яа-яЁё][A-Za-zА-Яа-яЁё0-9_.]{1,31})\s*\[(\d{1,5})]\s*:\s*(.+)$"""
+        pattern = """^([A-Za-zА-Яа-яЁё][A-Za-zА-Яа-яЁё0-9_.]{1,31})\s*\[(\d{1,5})]\s*:\s*(.+)$"""
     )
 
-    // Removes leading timestamps like [12:34:56] or (12:34) and tags like [РЕПОРТ] / [R]
-    private val PREFIX_CLEAN_REGEX = Regex(
-        pattern = """^(?:\[\d{1,2}:\d{2}(?::\d{2})?]\s*|\(\d{1,2}:\d{2}\)\s*|\[(?:РЕПОРТ|REPORT|ЖАЛОБА|REP|R)]\s*|(?:Репорт|Жалоба|Report)\s+от\s+)+""",
+    // Allowed leading prefixes ONLY: bare or bracketed timestamps and explicit report labels.
+    private val ALLOWED_PREFIX_REGEX = Regex(
+        pattern = """^(?:\d{1,2}:\d{2}(?::\d{2})?\s+|\[\d{1,2}:\d{2}(?::\d{2})?]\s*|\(\d{1,2}:\d{2}\)\s*|\[(?:РЕПОРТ|REPORT|ЖАЛОБА|ЖБ|REP)]\s*|(?:Репорт|Жалоба|Report)\s*(?:от\s+|:?\s+))+""",
         option = RegexOption.IGNORE_CASE
     )
 
-    // Filters out system echoes so our own /ans /sp /slap /spawn lines are never parsed as reports
-    private val SYSTEM_IGNORE_PREFIXES = listOf(
-        "/ans", "/sp", "/slap", "/spawn", "администратор ", "вы ответили ", "вы телепортировали"
+    // Detects ANY remaining bracket tag ([Elite VIP], [VIP], [Античит-Warning], [FAM], etc.)
+    // OR angle-bracket tag (<ADM>, <HELPER>, etc.) OR admin level badge like "(3) " or "(6) ".
+    private val DISALLOWED_TAG_REGEX = Regex(
+        pattern = """^(?:[^\p{L}\p{N}\s]+\s*)*(?:\[[^]]+]|<[^>]+>|\(\d{1,2}\))\s*"""
+    )
+
+    // Detects bare/embedded VIP or AntiCheat bracket tags even if OCR adds leading icons/chars.
+    private val DISALLOWED_ANY_VIP_OR_AC_TAG = Regex(
+        pattern = """\[[^]]*(?:vip|вип|античит|anticheat|warning|админ|admin|adm|fam|org|gov|news|helper|mod)[^]]*]|<\s*(?:adm|admin|a|vip|ac|mod|helper|spec|event)[^>]*>""",
+        option = RegexOption.IGNORE_CASE
+    )
+
+    // Substrings anywhere in line that mark AntiCheat, VIP chat, admin replies, or system logs.
+    private val BLOCKED_SUBSTRINGS = listOf(
+        // Commands & echoes
+        "/ans", "/spoff", "/sp ", "/slap", "/spawn", "/pm ", "/ban ", "/mute ", "/jail ", "/kick ", "/warn ",
+        // AntiCheat
+        "античит", "античит-warning", "anti-cheat", "anticheat", "автокик", "подозрение на чит",
+        "подозревается в чит", "подозревается в использовании", "кикнут за подозрение",
+        "обнаружен чит", "speedhack", "flyhack", "aimbot", "airbreak", "gm hack", "wallhack",
+        "cheat detected", "сработал античит", "анти-чит", "код кика", "код ошибки античита",
+        "warning]",
+        // Admin replies, admin chat & admin bot actions
+        "<adm>", ">>>", "grd_bot", "grnd_bot", "администратор", "мл. администратор", "ст. администратор", "гл. администратор",
+        "куратор администрации", "ответ от ", "ответил ", "ответила ", "ответил игроку",
+        "ответила игроку", "ответ на репорт", "на ваш репорт", "админ чат", "админ-чат",
+        "admin chat", "вы ответили", "вы телепортировали", "вы зашли в слежку", "вы вышли из слежки",
+        "вы выдали", "вы наказали", "вы посадили", "вы замутили", "вы забанили", "вы кикнули",
+        "вы подбросили", "подбросил игрока", "заспавнил игрока", "забанил игрока", "замутил игрока",
+        "посадил игрока", "кикнул игрока", "выдал предупреждение", "принял репорт", "взял репорт",
+        "следит за ", "answered ", "replied to ", "->", "=>", "»", "→",
+        "по вашему обращению", "работаем по вашему", "работает по вашему", "иду на помощь",
+        "приятной игры", "киллов за ",
+        // VIP & donor chats
+        "elite vip", "premium vip", "gold vip", "platinum vip", "diamond vip", "titan vip",
+        "sponsor vip", "vip чат", "vip-чат", "вип чат", "вип-чат", "vip:", "вип:", "[vip]", "[вип]",
+        "[vip+", "[premium]", "[премиум]", "[gold]", "[silver]", "[bronze]", "[platinum]",
+        "[diamond]", "[titan]", "[sponsor]", "[спонсор]", "[legend]", "[легенда]", "[elite]",
+        // Other chats & system channels
+        "семейный чат", "чат семьи", "чат фракции", "фракционный чат", "объявление:",
+        "реклама:", "рация", "департамент", "новости", "мероприятие", "гос. новост",
+        "сервер ", "внимание! ", "системное уведомление", "вы подключились", "соединение установлено",
+        "игрок покинул", "игрок вышел", "телепортировал вас", "получил мут", "получил бан",
+        "получил джаил", "получил варн", "отправил объявление", "ожидайте ответа"
+    )
+
+    // Blocked bracket prefixes (case-insensitive) even if embedded cleanly.
+    private val BLOCKED_PREFIXES = listOf(
+        "[a]", "[adm]", "[admin]", "[адм]", "[админ]", "[ac]", "[античит]", "[vip]", "[вип]", "[v]",
+        "[fam]", "[family]", "[семья]", "[org]", "[орг]", "[frac]", "[фрак]", "[f]", "[r]", "[d]",
+        "[g]", "[b]", "[s]", "[w]", "[c]", "[n]", "[ooc]", "[ic]", "[me]", "[do]", "[try]",
+        "[news]", "[ad]", "[gov]", "[event]", "[мп]", "[server]", "[sys]", "[system]", "[info]",
+        "[warn]", "[mute]", "[jail]", "[ban]", "[kick]", "[market]", "[trade]", "[global]", "[local]",
+        "[helper]", "[хелпер]", "[mod]", "[модер]", "[spec]", "[спек]"
+    )
+
+    // Reserved/system nick names that are never players sending a report.
+    private val BLOCKED_NICKS = setOf(
+        "anticheat", "античит", "admin", "админ", "администратор", "administrator",
+        "system", "система", "server", "сервер", "vip", "вип", "news", "новости",
+        "helper", "хелпер", "bot", "бот", "console", "консоль", "support", "поддержка",
+        "moderator", "модератор", "event", "ивент", "info", "инфо", "reklama", "реклама"
     )
 
     fun parseLine(rawLine: String, nowMs: Long = System.currentTimeMillis()): ParseOutcome {
@@ -42,30 +106,85 @@ object ReportParser {
         }
 
         val lower = trimmed.lowercase(Locale.ROOT)
-        if (SYSTEM_IGNORE_PREFIXES.any { lower.startsWith(it) }) {
+
+        // Check blocked prefixes first
+        if (BLOCKED_PREFIXES.any { lower.startsWith(it) || lower.contains(" $it") }) {
             return ParseOutcome(
                 rawInput = rawLine,
-                errorReason = "Системное сообщение или команда администратора"
+                isFilteredOut = true,
+                errorReason = "Чат отфильтрован (VIP / античит / админ / фракция)"
             )
         }
 
-        val cleaned = trimmed.replace(PREFIX_CLEAN_REGEX, "").trim()
+        // Block any VIP/AntiCheat/Admin bracket or angle-bracket tags anywhere in line
+        if (DISALLOWED_ANY_VIP_OR_AC_TAG.containsMatchIn(trimmed)) {
+            return ParseOutcome(
+                rawInput = rawLine,
+                isFilteredOut = true,
+                errorReason = "Отфильтровано: VIP / античит / админ-чат"
+            )
+        }
+
+        // Check blocked keywords (AntiCheat, Admin reply, VIP, etc.)
+        if (BLOCKED_SUBSTRINGS.any { lower.contains(it) }) {
+            return ParseOutcome(
+                rawInput = rawLine,
+                isFilteredOut = true,
+                errorReason = "Отфильтровано (античит / ответ админа / VIP / система)"
+            )
+        }
+
+        // Strip only bare/bracketed timestamps and explicit report prefixes
+        val cleaned = trimmed.replace(ALLOWED_PREFIX_REGEX, "").trim()
+
+        // Any other leading bracket tag ([Elite VIP], [Античит-Warning]), <ADM>, or (lvl) badge is NOT a report!
+        if (DISALLOWED_TAG_REGEX.containsMatchIn(cleaned)) {
+            return ParseOutcome(
+                rawInput = rawLine,
+                isFilteredOut = true,
+                errorReason = "Отфильтровано: посторонний тег чата"
+            )
+        }
+
         val match = REPORT_REGEX.find(cleaned)
             ?: return ParseOutcome(
                 rawInput = rawLine,
-                errorReason = "Формат не распознан. Ожидается: Nick_Name[ID]: текст"
+                errorReason = "Не формат репорта. Нужно: Nick_Name[ID]: текст"
             )
 
         val nick = match.groupValues[1].trim()
         val idString = match.groupValues[2].trim()
         val body = match.groupValues[3].trim()
 
+        val nickLower = nick.lowercase(Locale.ROOT)
+        if (nickLower in BLOCKED_NICKS || nickLower.startsWith("admin_") || nickLower.startsWith("adm_") ||
+            nickLower.contains("anticheat") || nickLower.contains("античит") || nickLower.contains("vip")
+        ) {
+            return ParseOutcome(
+                rawInput = rawLine,
+                isFilteredOut = true,
+                errorReason = "Отфильтровано: системный/служебный ник ($nick)"
+            )
+        }
+
         val playerId = idString.toIntOrNull()
         if (playerId == null || playerId < 0 || playerId > 99999) {
             return ParseOutcome(rawInput = rawLine, errorReason = "Некорректный ID игрока: $idString")
         }
-        if (body.isEmpty()) {
-            return ParseOutcome(rawInput = rawLine, errorReason = "Пустой текст обращения")
+        if (body.length < 2) {
+            return ParseOutcome(rawInput = rawLine, errorReason = "Слишком короткий текст репорта")
+        }
+
+        // Ignore commands accidentally typed inside text like "/ans 38 ok"
+        val bodyLower = body.lowercase(Locale.ROOT)
+        if (bodyLower.startsWith("/ans") || bodyLower.startsWith("/sp") ||
+            bodyLower.startsWith("/slap") || bodyLower.startsWith("/spawn")
+        ) {
+            return ParseOutcome(
+                rawInput = rawLine,
+                isFilteredOut = true,
+                errorReason = "Отфильтровано: команда администратора"
+            )
         }
 
         val signature = buildSignature(nick, playerId, body)
@@ -97,11 +216,13 @@ object ReportParser {
     }
 
     fun buildAnsCommand(playerId: Int, template: String): String {
-        val cleanTemplate = template.trim().ifEmpty { BaranSettings.DEFAULT_REPLY_TEMPLATE }
-        return "/ans $playerId $cleanTemplate"
+        val cleanTemplate = template.trim()
+        return if (cleanTemplate.isEmpty()) "" else "/ans $playerId $cleanTemplate"
     }
 
     fun buildSpCommand(playerId: Int): String = "/sp $playerId"
+
+    fun buildSpoffCommand(): String = "/spoff"
 
     fun buildSlapCommand(playerId: Int): String = "/slap $playerId"
 

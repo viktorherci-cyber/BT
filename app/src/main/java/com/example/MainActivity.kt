@@ -18,14 +18,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.CropFree
 import androidx.compose.material.icons.outlined.Dashboard
-import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.Science
-import androidx.compose.material.icons.rounded.CropFree
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.rounded.Dashboard
-import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.Science
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -52,9 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.BaranViewModel
 import com.example.ui.screens.DashboardScreen
-import com.example.ui.screens.HistorySettingsScreen
-import com.example.ui.screens.TestModeScreen
-import com.example.ui.screens.ZoneConfigScreen
+import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.AmberBright
 import com.example.ui.theme.AmberContainer
 import com.example.ui.theme.BaranToolsTheme
@@ -70,9 +64,7 @@ enum class BaranTab(
     val testTag: String
 ) {
     DASHBOARD("dashboard", "Пульт", Icons.Rounded.Dashboard, Icons.Outlined.Dashboard, "nav_dashboard"),
-    TEST_MODE("test_mode", "Тест", Icons.Rounded.Science, Icons.Outlined.Science, "nav_test_mode"),
-    ZONE("zone_config", "Зона", Icons.Rounded.CropFree, Icons.Outlined.CropFree, "nav_zone"),
-    HISTORY("history_settings", "Журнал", Icons.Rounded.History, Icons.Outlined.History, "nav_history")
+    SETTINGS("settings", "Настройки", Icons.Rounded.Tune, Icons.Outlined.Tune, "nav_settings")
 }
 
 class MainActivity : ComponentActivity() {
@@ -111,7 +103,6 @@ fun BaranToolsApp(viewModel: BaranViewModel) {
         viewModel.clearMessage()
     }
 
-    // Ensure hardware Back returns from secondary tabs to Dashboard
     BackHandler(enabled = currentTab != BaranTab.DASHBOARD) {
         currentTab = BaranTab.DASHBOARD
     }
@@ -211,48 +202,17 @@ fun BaranToolsApp(viewModel: BaranViewModel) {
                                 onOpenAccessibilitySettings = viewModel::openAccessibilitySettings,
                                 onOpenKeyboardSettings = viewModel::openKeyboardSettings,
                                 onShowKeyboardPicker = viewModel::showKeyboardPicker,
-                                onNotificationsResult = { viewModel.refreshPermissions() },
-                                onNavigateToTestMode = { currentTab = BaranTab.TEST_MODE },
-                                onNavigateToZoneConfig = { currentTab = BaranTab.ZONE },
-                                onOpenOnScreenZoneSelector = viewModel::openOnScreenZoneSelector,
-                                onAcceptActive = { viewModel.acceptReport() },
+                                onOpenZoneSelector = viewModel::openOnScreenZoneSelector,
+                                onOpenAutoClickSetup = viewModel::openAutoClickSetup,
+                                onUpdateSettings = viewModel::updateSettings,
+                                onFollowActive = { viewModel.followReport() },
                                 onSkipActive = { viewModel.skipReport() },
-                                onPrepareSp = viewModel::prepareAndConfirmSp,
-                                onCopyCommand = viewModel::copyCommand
-                            )
-                            BaranTab.TEST_MODE -> TestModeScreen(
-                                state = state,
-                                onSendReportLine = viewModel::testReportLine,
-                                onLoadBatch3 = viewModel::loadBatchSampleReports,
-                                onAccept = viewModel::acceptReport,
-                                onSkip = viewModel::skipReport,
-                                onComplete = viewModel::completeActiveReport,
-                                onConfirmAns = viewModel::confirmAnsSent,
-                                onChatOpen = viewModel::simulateChatOpen,
-                                onChatClose = viewModel::simulateChatClose,
-                                onPrepareSp = viewModel::prepareAndConfirmSp,
+                                onCompleteActive = { viewModel.completeActiveReport() },
                                 onSlap = viewModel::triggerSlap,
                                 onSpawn = viewModel::triggerSpawn,
-                                onToggleCollapseP1 = viewModel::togglePanel1Collapsed,
-                                onCycleSizeP1 = viewModel::cyclePanel1Size,
-                                onMovePanel1 = viewModel::updatePanel1Placement,
-                                onMovePanel2 = viewModel::updatePanel2Placement,
-                                onDismissWarning = viewModel::dismissOverlapWarning,
-                                onCopyCommand = viewModel::copyCommand,
-                                onUpdateSettings = viewModel::updateSettings,
-                                onClearQueue = viewModel::clearQueue,
-                                onSelectPreset = viewModel::selectReplyPreset
+                                onSpoff = viewModel::triggerSpoff
                             )
-                            BaranTab.ZONE -> ZoneConfigScreen(
-                                state = state,
-                                onOpenOnScreenZoneSelector = viewModel::openOnScreenZoneSelector,
-                                onUpdateZone = viewModel::updateDetectionZone,
-                                onUpdatePanel1 = viewModel::updatePanel1Placement,
-                                onUpdatePanel2 = viewModel::updatePanel2Placement,
-                                onUpdateSettings = viewModel::updateSettings,
-                                onResetLayout = viewModel::resetLayout
-                            )
-                            BaranTab.HISTORY -> HistorySettingsScreen(
+                            BaranTab.SETTINGS -> SettingsScreen(
                                 state = state,
                                 history = history,
                                 onUpdateSettings = viewModel::updateSettings,
@@ -260,6 +220,9 @@ fun BaranToolsApp(viewModel: BaranViewModel) {
                                 onAddPreset = viewModel::addReplyPreset,
                                 onTogglePresetSpec = viewModel::toggleReplyPresetSpec,
                                 onDeletePreset = viewModel::deleteReplyPreset,
+                                onTestReportLine = viewModel::testReportLine,
+                                onOpenAutoClickSetup = viewModel::openAutoClickSetup,
+                                onResetLayout = viewModel::resetLayout,
                                 onClearHistory = viewModel::clearHistory
                             )
                         }

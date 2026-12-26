@@ -4,13 +4,15 @@ import android.app.Application
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import com.example.data.BaranDatabase
 import com.example.data.BaranSessionEngine
 import com.example.data.ReportHistoryEntity
 import com.example.data.SettingsStore
-import com.example.data.SoundCue
 import com.example.service.AlertNotifier
 import com.example.service.BaranAccessibilityService
+import com.example.service.BaranInputMethodService
 import com.example.service.SoundFxManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -20,6 +22,7 @@ import kotlinx.coroutines.launch
 class BaranApplication : Application() {
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     lateinit var database: BaranDatabase
         private set
@@ -60,7 +63,7 @@ class BaranApplication : Application() {
             onNewReportAlert = { report, settings ->
                 alertNotifier.notifyNewReport(
                     report = report,
-                    playSound = settings.soundEnabled,
+                    playSound = false,
                     vibrate = settings.vibrationEnabled
                 )
             },
@@ -69,25 +72,26 @@ class BaranApplication : Application() {
             },
             onCommandReadyForGame = { command, tryInject ->
                 if (tryInject) {
-                    val insertedByIme = com.example.service.BaranInputMethodService.instance
+                    val insertedByIme = BaranInputMethodService.instance
                         ?.insertAndSubmit(command, pressEnter = true) == true
                     if (!insertedByIme) {
                         BaranAccessibilityService.instance?.tryInjectCommand(command)
                     }
                 }
             },
-            onSoundCue = { cue, settings ->
-                if (settings.soundEnabled) {
-                    when (cue) {
-                        SoundCue.NEW_REPORT -> soundFx.playNewReport()
-                        SoundCue.ACCEPT -> soundFx.playAccept()
-                        SoundCue.SKIP -> soundFx.playSkip()
-                        SoundCue.COMMAND -> soundFx.playCommand()
-                        SoundCue.SUCCESS -> soundFx.playSuccess()
-                        SoundCue.ERROR -> soundFx.playError()
-                    }
-                }
-            }
+            onRequestAutoClickChat = { delayBeforeStartMs ->
+                mainHandler.postDelayed({
+                    val st = sessionEngine.state.value
+                    if (!st.settings.autoClickEnabled) return@postDelayed
+                    if (st.chatInputActive) return@postDelayed
+                    BaranAccessibilityService.instance?.performFastChatOpenSequence(
+                        chatPoint = st.settings.autoClickChatPoint,
+                        inputPoint = st.settings.autoClickInputPoint,
+                        delayBetweenMs = st.settings.autoClickDelayMs.toLong()
+                    )
+                }, delayBeforeStartMs.coerceAtLeast(0L))
+            },
+            onSoundCue = null
         )
     }
 

@@ -1,7 +1,7 @@
 package com.example.ui
 
-import android.accessibilityservice.AccessibilityServiceInfo
 import android.Manifest
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.Application
 import android.content.ComponentName
 import android.content.Context
@@ -19,19 +19,20 @@ import androidx.lifecycle.viewModelScope
 import com.example.BaranApplication
 import com.example.data.BaranSessionEngine
 import com.example.data.BaranSettings
-import com.example.data.NormalizedRect
-import com.example.data.PanelPlacement
 import com.example.data.ReportHistoryEntity
 import com.example.data.SessionUiState
 import com.example.service.BaranAccessibilityService
 import com.example.service.BaranInputMethodService
 import com.example.service.BaranOverlayService
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class PermissionStatus(
     val canDrawOverlays: Boolean = false,
@@ -59,19 +60,22 @@ class BaranViewModel(application: Application) : AndroidViewModel(application) {
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
 
-    init {
-        runCatching { refreshPermissions() }
-    }
+    private var refreshJob: Job? = null
 
     fun refreshPermissions() {
-        val status = runCatching { readPermissions() }.getOrDefault(PermissionStatus())
-        _permissions.value = status
-        engine.setAccessibilityConnected(
-            BaranAccessibilityService.instance != null || status.accessibilityEnabled
-        )
-        engine.setCustomKeyboardConnected(
-            BaranInputMethodService.instance != null || status.customKeyboardSelected
-        )
+        if (refreshJob?.isActive == true) return
+        refreshJob = viewModelScope.launch {
+            val status = withContext(Dispatchers.IO) {
+                runCatching { readPermissions() }.getOrDefault(PermissionStatus())
+            }
+            _permissions.value = status
+            engine.setAccessibilityConnected(
+                BaranAccessibilityService.instance != null || status.accessibilityEnabled
+            )
+            engine.setCustomKeyboardConnected(
+                BaranInputMethodService.instance != null || status.customKeyboardSelected
+            )
+        }
     }
 
     private fun readPermissions(): PermissionStatus {
@@ -104,7 +108,7 @@ class BaranViewModel(application: Application) : AndroidViewModel(application) {
 
         val enabled = runCatching {
             imm?.enabledInputMethodList.orEmpty().any { info ->
-                info.component.className == serviceName && info.packageName == ctx.packageName ||
+                (info.component.className == serviceName && info.packageName == ctx.packageName) ||
                     info.id.equals(targetId, ignoreCase = true) ||
                     info.id.contains(serviceName, ignoreCase = true)
             }
@@ -121,27 +125,6 @@ class BaranViewModel(application: Application) : AndroidViewModel(application) {
             defaultIme.contains(serviceName, ignoreCase = true) ||
             BaranInputMethodService.instance != null
         return enabled to selected
-    }
-
-    fun openKeyboardSettings() {
-        val ctx = getApplication<Application>()
-        runCatching {
-            val intent = Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            ctx.startActivity(intent)
-        }.onFailure {
-            showMessage("Не удалось открыть настройки клавиатуры")
-        }
-    }
-
-    fun showKeyboardPicker() {
-        val ctx = getApplication<Application>()
-        runCatching {
-            val imm = ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-            imm?.showInputMethodPicker()
-        }.onFailure {
-            showMessage("Не удалось открыть выбор клавиатуры")
-        }
     }
 
     private fun isAccessibilityServiceEnabled(): Boolean {
@@ -170,10 +153,7 @@ class BaranViewModel(application: Application) : AndroidViewModel(application) {
         val splitter = TextUtils.SimpleStringSplitter(':')
         splitter.setString(enabled)
         while (splitter.hasNext()) {
-            val component = splitter.next()
-            if (component.equals(expected, ignoreCase = true)) {
-                return true
-            }
+            if (splitter.next().equals(expected, ignoreCase = true)) return true
         }
         return false
     }
@@ -181,25 +161,33 @@ class BaranViewModel(application: Application) : AndroidViewModel(application) {
     fun openOverlayPermissionSettings() {
         val ctx = getApplication<Application>()
         runCatching {
-            val intent = Intent(
-                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                Uri.parse("package:${ctx.packageName}")
-            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            ctx.startActivity(intent)
-        }.onFailure {
-            showMessage("Не удалось открыть настройки наложения окон")
-        }
+            ctx.startActivity(
+                Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${ctx.packageName}"))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }.onFailure { showMessage("Не удалось открыть настройки наложения окон") }
     }
 
     fun openAccessibilitySettings() {
         val ctx = getApplication<Application>()
         runCatching {
-            val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            ctx.startActivity(intent)
-        }.onFailure {
-            showMessage("Не удалось открыть специальные возможности")
-        }
+            ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.onFailure { showMessage("Не удалось открыть специальные возможности") }
+    }
+
+    fun openKeyboardSettings() {
+        val ctx = getApplication<Application>()
+        runCatching {
+            ctx.startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.onFailure { showMessage("Не удалось открыть настройки клавиатуры") }
+    }
+
+    fun showKeyboardPicker() {
+        val ctx = getApplication<Application>()
+        runCatching {
+            val imm = ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.showInputMethodPicker()
+        }.onFailure { showMessage("Не удалось открыть выбор клавиатуры") }
     }
 
     fun toggleOverlayService() {
@@ -207,120 +195,87 @@ class BaranViewModel(application: Application) : AndroidViewModel(application) {
         refreshPermissions()
         if (sessionState.value.overlayServiceRunning) {
             BaranOverlayService.stop(ctx)
-            showMessage("Плавающие панели остановлены")
+            showMessage("Панели остановлены")
         } else {
-            if (!Settings.canDrawOverlays(ctx)) {
-                showMessage("Сначала разрешите показ поверх других окон")
+            if (!runCatching { Settings.canDrawOverlays(ctx) }.getOrDefault(false)) {
+                showMessage("Сначала разрешите показ поверх окон")
                 openOverlayPermissionSettings()
                 return
             }
             BaranOverlayService.start(ctx)
-            showMessage("Плавающие панели запущены")
+            showMessage("Панели запущены")
         }
     }
 
     fun openOnScreenZoneSelector() {
         val ctx = getApplication<Application>()
         refreshPermissions()
-        if (!Settings.canDrawOverlays(ctx)) {
-            showMessage("Сначала разрешите показ поверх других окон")
+        if (!runCatching { Settings.canDrawOverlays(ctx) }.getOrDefault(false)) {
+            showMessage("Сначала разрешите показ поверх окон")
             openOverlayPermissionSettings()
             return
         }
         BaranOverlayService.openZoneSelector(ctx)
-        showMessage("Откройте нужное приложение и выделите зону на экране")
+        showMessage("Выделите зону чата прямо поверх игры")
+    }
+
+    fun openAutoClickSetup() {
+        val ctx = getApplication<Application>()
+        refreshPermissions()
+        if (!runCatching { Settings.canDrawOverlays(ctx) }.getOrDefault(false)) {
+            showMessage("Сначала разрешите показ поверх окон")
+            openOverlayPermissionSettings()
+            return
+        }
+        BaranOverlayService.openAutoClickSetup(ctx)
+        showMessage("Передвиньте точки: 1 — ЧАТ, 2 — ПОЛЕ")
     }
 
     fun testReportLine(rawLine: String) {
-        val outcome = engine.ingestRawLine(rawLine, sourceLabel = "Тест-режим")
+        val outcome = engine.ingestRawLine(rawLine, sourceLabel = "проверка")
         when {
-            outcome.isDuplicate -> showMessage("Дубликат заблокирован: ${outcome.report?.nick}[${outcome.report?.playerId}]")
-            outcome.report != null -> showMessage("Распознан: ${outcome.report.nick} • ID ${outcome.report.playerId}")
+            outcome.isDuplicate -> showMessage("Дубликат заблокирован")
+            outcome.isFilteredOut -> showMessage("Отсеяно: ${outcome.errorReason ?: "не репорт"}")
+            outcome.report != null -> showMessage("Пойман репорт: ${outcome.report.nick}[${outcome.report.playerId}]")
             else -> showMessage(outcome.errorReason ?: "Строка не распознана")
         }
     }
 
-    fun loadBatchSampleReports() {
-        engine.ingestRawLine("Viktor_Baran[38]: помогите, меня убивают", "Тест-очередь")
-        engine.ingestRawLine("Alex_Miller[125]: застрял в текстурах", "Тест-очередь")
-        engine.ingestRawLine("Player_Test[7]: здравствуйте, нужна помощь", "Тест-очередь")
-        showMessage("В очередь добавлены 3 репорта (ID: 38, 125, 7)")
+    fun followReport(queueId: String? = null) = engine.followReport(queueId)
+    fun skipReport(queueId: String? = null) = engine.skipReport(queueId)
+    fun completeActiveReport(queueId: String? = null) = engine.completeActiveReport(queueId)
+
+    fun triggerSlap() {
+        val cmd = engine.triggerSlap() ?: return
+        if (!sessionState.value.chatInputActive) showMessage("Открой чат для $cmd")
     }
 
-    fun acceptReport(queueId: String? = null, presetId: String? = null) {
-        engine.acceptReport(queueId, presetId)
+    fun triggerSpawn() {
+        val cmd = engine.triggerSpawn() ?: return
+        if (!sessionState.value.chatInputActive) showMessage("Открой чат для $cmd")
     }
 
-    fun selectReplyPreset(presetId: String) {
-        engine.selectReplyPreset(presetId)
+    fun triggerSpoff() {
+        val cmd = engine.triggerSpoff() ?: return
+        if (!sessionState.value.chatInputActive) showMessage("Открой чат для $cmd")
     }
 
     fun addReplyPreset(title: String, text: String, enterSpec: Boolean) {
         val created = engine.addReplyPreset(title, text, enterSpec)
         if (created != null) {
-            val specLabel = if (enterSpec) "со входом в спек" else "без спека"
-            showMessage("Ответ добавлен: «${created.title}» ($specLabel)")
+            showMessage("Ответ добавлен: «${created.title}»")
         } else {
             showMessage("Заполните название и текст ответа")
         }
     }
 
-    fun toggleReplyPresetSpec(presetId: String, enterSpec: Boolean) {
-        engine.updateReplyPresetSpec(presetId, enterSpec)
-    }
+    fun selectReplyPreset(presetId: String) = engine.selectReplyPreset(presetId)
+    fun toggleReplyPresetSpec(presetId: String, enterSpec: Boolean) = engine.updateReplyPresetSpec(presetId, enterSpec)
+    fun deleteReplyPreset(presetId: String) = engine.deleteReplyPreset(presetId)
 
-    fun deleteReplyPreset(presetId: String) {
-        engine.deleteReplyPreset(presetId)
-    }
-
-    fun skipReport(queueId: String? = null) {
-        engine.skipReport(queueId)
-    }
-
-    fun completeActiveReport(queueId: String? = null) {
-        engine.completeActiveReport(queueId)
-    }
-
-    fun confirmAnsSent() {
-        engine.confirmAnsSent()
-    }
-
-    fun simulateChatOpen() {
-        engine.onChatInputOpened(sessionState.value.settings.reliableChatDetection)
-    }
-
-    fun simulateChatClose() {
-        engine.onChatInputClosed()
-    }
-
-    fun prepareAndConfirmSp() {
-        engine.prepareAndConfirmSp()
-    }
-
-    fun triggerSlap() {
-        val cmd = engine.triggerSlap()
-        if (cmd != null) showMessage("Сформирована команда: $cmd")
-    }
-
-    fun triggerSpawn() {
-        val cmd = engine.triggerSpawn()
-        if (cmd != null) showMessage("Сформирована команда: $cmd")
-    }
-
-    fun copyCommand(cmd: String) {
-        baranApp.copyToClipboard(cmd)
-        showMessage("Скопировано: $cmd")
-    }
-
-    fun updateDetectionZone(zone: NormalizedRect) = engine.updateDetectionZone(zone)
-    fun updatePanel1Placement(placement: PanelPlacement) = engine.updatePanel1Placement(placement)
-    fun updatePanel2Placement(placement: PanelPlacement) = engine.updatePanel2Placement(placement)
-    fun togglePanel1Collapsed() = engine.togglePanel1Collapsed()
-    fun cyclePanel1Size() = engine.cyclePanel1Size()
-    fun dismissOverlapWarning() = engine.dismissOverlapWarning()
     fun resetLayout() {
         engine.resetLayout()
-        showMessage("Расположение панелей и зоны сброшено")
+        showMessage("Расположение сброшено")
     }
 
     fun updateSettings(transform: (BaranSettings) -> BaranSettings) {
@@ -330,10 +285,6 @@ class BaranViewModel(application: Application) : AndroidViewModel(application) {
     fun clearQueue() {
         engine.clearQueue()
         showMessage("Очередь очищена")
-    }
-
-    fun clearLog() {
-        engine.clearLog()
     }
 
     fun clearHistory() {

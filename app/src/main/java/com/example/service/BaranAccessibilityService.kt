@@ -1,29 +1,37 @@
 package com.example.service
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
+import android.graphics.Path
 import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.util.DisplayMetrics
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import com.example.BaranApplication
 import com.example.data.BaranSessionEngine
+import com.example.data.NormalizedPoint
 import com.example.data.NormalizedRect
 
 /**
- * Permitted Android AccessibilityService that scans visible text for Grand Mobile reports
- * inside the user-selected detection zone (or full screen when enabled).
+ * Android AccessibilityService providing:
+ * 1. Fast report text scanning inside the selected zone (or full screen) across apps.
+ * 2. Ultra-fast 2-tap gesture auto-clicker (`performFastChatOpenSequence`) to open chat + input field.
+ * 3. Direct editable text fallback injection when needed.
  *
- * When `settings.scanAllApps` is enabled (default), works across any app including
- * Google Search, Chrome, Telegram, Notes, and Grand Mobile — while ignoring our own
- * app package and SystemUI to prevent recursive/status-bar noise.
+ * When our transparent buttonless keyboard (`BaranInputMethodService`) is active, it is treated
+ * as the authoritative source of chat open/close events so Accessibility never prematurely marks
+ * chat closed.
  */
 class BaranAccessibilityService : AccessibilityService() {
 
     private var chatWasOpen = false
     private var lastScanTimeMs = 0L
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     private val sessionEngine: BaranSessionEngine?
         get() = (application as? BaranApplication)?.sessionEngine
@@ -38,9 +46,7 @@ class BaranAccessibilityService : AccessibilityService() {
         val engine = sessionEngine ?: return
         val pkg = event?.packageName?.toString()?.lowercase() ?: return
 
-        // Never read our own UI (prevents recursive Test Mode loops)
         if (pkg == packageName.lowercase()) return
-        // Skip system status bar / lockscreen noise
         if (pkg == "com.android.systemui") return
 
         val settings = engine.state.value.settings
@@ -48,7 +54,7 @@ class BaranAccessibilityService : AccessibilityService() {
             val allowed = settings.allowedPackages
             val isTargetGame = allowed.any { filter -> pkg.contains(filter) }
             if (!isTargetGame) {
-                if (chatWasOpen) {
+                if (chatWasOpen && !BaranInputMethodService.isChatInputCurrentlyOpen()) {
                     chatWasOpen = false
                     engine.onChatInputClosed()
                 }
@@ -58,7 +64,7 @@ class BaranAccessibilityService : AccessibilityService() {
         }
 
         val now = System.currentTimeMillis()
-        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED && now - lastScanTimeMs < 110L) {
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED && now - lastScanTimeMs < 130L) {
             return
         }
         lastScanTimeMs = now
@@ -71,7 +77,6 @@ class BaranAccessibilityService : AccessibilityService() {
         var scannedChatNodes = 0
         val candidateLines = LinkedHashSet<String>()
 
-        // Directly inspect event.text too (helps catch live typing in Google Search / Chrome omnibox)
         event.text?.forEach { cs ->
             val t = cs?.toString()?.trim()
             if (!t.isNullOrEmpty() && hasReportShape(t)) {
@@ -82,9 +87,7 @@ class BaranAccessibilityService : AccessibilityService() {
         val roots = collectActiveRoots(event)
         roots.forEach { root ->
             traverseNodes(root, zonePx, scanFullScreen) { node, inZone, isEditable ->
-                if (isEditable) {
-                    foundEditable = true
-                }
+                if (isEditable) foundEditable = true
                 val text = node.text?.toString()?.trim()
                 if (!text.isNullOrEmpty() && (scanFullScreen || inZone)) {
                     scannedChatNodes++
@@ -108,8 +111,10 @@ class BaranAccessibilityService : AccessibilityService() {
             block.split('\n', '\r').forEach { line ->
                 val clean = line.trim()
                 if (hasReportShape(clean)) {
-                    lastPreview = clean.take(90)
-                    engine.ingestRawLine(clean, sourceLabel = sourceLabel)
+                    val outcome = engine.ingestRawLine(clean, sourceLabel = sourceLabel)
+                    if (outcome.report != null) {
+                        lastPreview = clean.take(90)
+                    }
                 }
             }
         }
@@ -119,6 +124,9 @@ class BaranAccessibilityService : AccessibilityService() {
             chatNodeCount = scannedChatNodes,
             lastScannedPreview = lastPreview ?: engine.state.value.lastScannedPreview
         )
+
+        // When Baran's transparent IME is connected, let it be the authoritative chat open/close detector
+        if (BaranInputMethodService.instance != null) return
 
         val reliable = settings.reliableChatDetection
         if (foundEditable && !chatWasOpen) {
@@ -130,9 +138,41 @@ class BaranAccessibilityService : AccessibilityService() {
         }
     }
 
+    /**
+     * Ultra-fast 2-point auto-clicker sequence:
+     * 1. Taps [chatPoint] (inside chat zone) to open the game chat.
+     * 2. Waits [delayBetweenMs] (default 90ms).
+     * 3. Taps [inputPoint] to open the input field & trigger Baran transparent keyboard.
+     */
+    fun performFastChatOpenSequence(
+        chatPoint: NormalizedPoint,
+        inputPoint: NormalizedPoint,
+        delayBetweenMs: Long = 90L
+    ): Boolean {
+        val (sw, sh) = getScreenSize()
+        val p1x = (chatPoint.x * sw).coerceIn(1f, (sw - 1).toFloat())
+        val p1y = (chatPoint.y * sh).coerceIn(1f, (sh - 1).toFloat())
+        val p2x = (inputPoint.x * sw).coerceIn(1f, (sw - 1).toFloat())
+        val p2y = (inputPoint.y * sh).coerceIn(1f, (sh - 1).toFloat())
+
+        val firstTapOk = dispatchFastTap(p1x, p1y)
+        mainHandler.postDelayed({
+            dispatchFastTap(p2x, p2y)
+        }, delayBetweenMs.coerceIn(40L, 450L))
+        return firstTapOk
+    }
+
+    private fun dispatchFastTap(x: Float, y: Float, durationMs: Long = 28L): Boolean {
+        val path = Path().apply { moveTo(x, y) }
+        val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs)
+        val gesture = GestureDescription.Builder().addStroke(stroke).build()
+        return runCatching {
+            dispatchGesture(gesture, null, null)
+        }.getOrDefault(false)
+    }
+
     private fun collectActiveRoots(event: AccessibilityEvent?): List<AccessibilityNodeInfo> {
         val list = ArrayList<AccessibilityNodeInfo>(3)
-        val seenPkg = HashSet<String>()
 
         runCatching {
             val allWindows = windows
@@ -142,7 +182,6 @@ class BaranAccessibilityService : AccessibilityService() {
                     val rootPkg = root.packageName?.toString()?.lowercase() ?: continue
                     if (rootPkg == packageName.lowercase() || rootPkg == "com.android.systemui") continue
                     list.add(root)
-                    seenPkg.add(rootPkg)
                 }
             }
         }
@@ -184,10 +223,6 @@ class BaranAccessibilityService : AccessibilityService() {
         else -> pkg.substringAfterLast('.').replaceFirstChar { it.uppercase() }
     }
 
-    /**
-     * Safely inserts a command into the active editable field.
-     * In scanAllApps mode works in any non-self app; otherwise checks targetPackageFilter.
-     */
     fun tryInjectCommand(command: String): Boolean {
         val engine = sessionEngine ?: return false
         val root = rootInActiveWindow ?: return false
@@ -234,11 +269,7 @@ class BaranAccessibilityService : AccessibilityService() {
         if (node == null || depth > 24) return
         val bounds = Rect()
         node.getBoundsInScreen(bounds)
-        val inZone = if (scanFullScreen) {
-            true
-        } else {
-            !bounds.isEmpty && Rect.intersects(bounds, zonePx)
-        }
+        val inZone = if (scanFullScreen) true else !bounds.isEmpty && Rect.intersects(bounds, zonePx)
         val isEditable = node.isVisibleToUser &&
             (node.isEditable || node.className?.toString()?.contains("EditText", ignoreCase = true) == true)
 

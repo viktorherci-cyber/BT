@@ -11,13 +11,12 @@ import com.example.R
 import com.example.data.ReportItem
 
 /**
- * Provides subtle non-intrusive sound and vibration cues on new reports.
- * Push/banner report notifications are intentionally disabled per user request;
- * only the silent minimum-importance foreground service channel exists for Android OS stability.
+ * Silent foreground notification channel setup + optional short vibration on new report.
+ * Zero sounds and zero push banner notifications.
  */
 class AlertNotifier(
     private val context: Context,
-    private val soundFx: SoundFxManager = SoundFxManager()
+    @Suppress("UNUSED_PARAMETER") private val soundFx: SoundFxManager = SoundFxManager()
 ) {
 
     init {
@@ -27,7 +26,6 @@ class AlertNotifier(
     fun createChannels() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val manager = context.getSystemService(NotificationManager::class.java) ?: return
-
             val serviceChannel = NotificationChannel(
                 CHANNEL_SERVICE,
                 context.getString(R.string.notification_channel_service),
@@ -40,30 +38,24 @@ class AlertNotifier(
                 enableLights(false)
             }
             manager.createNotificationChannel(serviceChannel)
-            // Remove legacy report popup channel if it was created earlier
             runCatching { manager.deleteNotificationChannel(CHANNEL_REPORTS) }
         }
     }
 
-    fun notifyNewReport(report: ReportItem, playSound: Boolean, vibrate: Boolean) {
-        if (playSound) {
-            soundFx.playNewReport()
-        }
-
-        if (vibrate) {
-            runCatching {
-                val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    context.getSystemService(VibratorManager::class.java)?.defaultVibrator
-                } else {
-                    @Suppress("DEPRECATION")
-                    context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
-                }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    vibrator?.vibrate(VibrationEffect.createOneShot(90L, VibrationEffect.DEFAULT_AMPLITUDE))
-                } else {
-                    @Suppress("DEPRECATION")
-                    vibrator?.vibrate(90L)
-                }
+    fun notifyNewReport(@Suppress("UNUSED_PARAMETER") report: ReportItem, @Suppress("UNUSED_PARAMETER") playSound: Boolean, vibrate: Boolean) {
+        if (!vibrate) return
+        runCatching {
+            val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                context.getSystemService(VibratorManager::class.java)?.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                vibrator?.vibrate(VibrationEffect.createOneShot(70L, VibrationEffect.DEFAULT_AMPLITUDE))
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator?.vibrate(70L)
             }
         }
     }

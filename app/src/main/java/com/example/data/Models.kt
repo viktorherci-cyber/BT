@@ -4,23 +4,24 @@ import java.util.UUID
 
 enum class ReportStatus(val labelRu: String) {
     PENDING("Новый репорт"),
-    ACCEPTED_WAITING_ANS("Принят • ждёт /ans"),
-    ANS_SENT_WAITING_CHAT_REOPEN("Ответ отправлен • ждёт чат"),
-    SP_READY_CONFIRM("Подтвердите /sp"),
-    SP_SENT_QUICK_ACTIONS("Быстрые действия активны"),
+    ACCEPTED_WAITING_ANS("Ждёт открытия чата (/ans)"),
+    ANS_SENT_WAITING_CHAT_REOPEN("Откройте чат для /sp"),
+    SP_READY_CONFIRM("Ждёт открытия чата (/sp)"),
+    SP_SENT_QUICK_ACTIONS("Слежка активна"),
     COMPLETED("Завершён"),
     SKIPPED("Пропущен")
 }
 
 enum class PanelSize(val labelRu: String, val scaleFactor: Float) {
-    SMALL("Компакт", 0.86f),
+    SMALL("Компакт", 0.85f),
     MEDIUM("Средний", 1.0f),
-    LARGE("Крупный", 1.15f)
+    LARGE("Крупный", 1.2f)
 }
 
 enum class CommandType(val labelRu: String) {
     ANS("/ans"),
     SP("/sp"),
+    SPOFF("/spoff"),
     SLAP("/slap"),
     SPAWN("/spawn"),
     SYSTEM("СИСТЕМА"),
@@ -29,10 +30,11 @@ enum class CommandType(val labelRu: String) {
 
 enum class CommandDeliveryState(val labelRu: String) {
     PREPARED("Подготовлена"),
-    SENT_AUTO("Отправлена авто"),
+    SENT_AUTO("Отправлена"),
     SENT_MANUAL("Подтверждена"),
-    BLOCKED_NO_CHAT("Ждёт чат"),
+    BLOCKED_NO_CHAT("Открой чат"),
     IGNORED_DUPLICATE("Дубликат"),
+    IGNORED_FILTER("Фильтр"),
     INFO("Инфо")
 }
 
@@ -56,6 +58,16 @@ data class ReportItem(
     val enterSpec: Boolean = true,
     val selectedReplyText: String? = null
 )
+
+data class NormalizedPoint(
+    val x: Float,
+    val y: Float
+) {
+    fun clamped(): NormalizedPoint = NormalizedPoint(
+        x = x.coerceIn(0.02f, 0.98f),
+        y = y.coerceIn(0.02f, 0.98f)
+    )
+}
 
 data class NormalizedRect(
     val left: Float,
@@ -88,7 +100,9 @@ data class PanelPlacement(
     val width: Float,
     val height: Float,
     val collapsed: Boolean = false,
-    val size: PanelSize = PanelSize.MEDIUM
+    val size: PanelSize = PanelSize.MEDIUM,
+    val scale: Float = 1.0f,
+    val locked: Boolean = false
 ) {
     fun toRect(): NormalizedRect = NormalizedRect(x, y, width, height)
 }
@@ -108,14 +122,15 @@ data class ParseOutcome(
     val rawInput: String,
     val report: ReportItem? = null,
     val isDuplicate: Boolean = false,
+    val isFilteredOut: Boolean = false,
     val errorReason: String? = null
 )
 
 data class BaranSettings(
-    val replyTemplate: String = DEFAULT_REPLY_TEMPLATE,
-    val replyPresets: List<ReplyPreset> = DEFAULT_REPLY_PRESETS,
-    val selectedPresetId: String = DEFAULT_PRESET_WORK_ID,
-    val soundEnabled: Boolean = true,
+    val replyTemplate: String = "",
+    val replyPresets: List<ReplyPreset> = emptyList(),
+    val selectedPresetId: String? = null,
+    val soundEnabled: Boolean = false,
     val vibrationEnabled: Boolean = true,
     val autoSendWhenChatActive: Boolean = true,
     val reliableChatDetection: Boolean = true,
@@ -124,19 +139,21 @@ data class BaranSettings(
     val scanFullScreen: Boolean = false,
     val targetPackageFilter: String = DEFAULT_TARGET_PACKAGES,
     val showZoneOverlay: Boolean = false,
+    val autoClickEnabled: Boolean = false,
+    val autoClickChatPoint: NormalizedPoint = DEFAULT_AUTOCLICK_CHAT_POINT,
+    val autoClickInputPoint: NormalizedPoint = DEFAULT_AUTOCLICK_INPUT_POINT,
+    val autoClickDelayMs: Int = DEFAULT_AUTOCLICK_DELAY_MS,
     val detectionZone: NormalizedRect = DEFAULT_DETECTION_ZONE,
     val panel1Placement: PanelPlacement = DEFAULT_PANEL_1,
     val panel2Placement: PanelPlacement = DEFAULT_PANEL_2
 ) {
-    val activePreset: ReplyPreset
+    /**
+     * Currently selected user-authored reply preset, or null if user has not added/selected any.
+     * Never invents unwanted default replies.
+     */
+    val activePreset: ReplyPreset?
         get() = replyPresets.firstOrNull { it.id == selectedPresetId }
             ?: replyPresets.firstOrNull()
-            ?: ReplyPreset(
-                id = DEFAULT_PRESET_WORK_ID,
-                title = "Работаем",
-                text = replyTemplate.ifBlank { DEFAULT_REPLY_TEMPLATE },
-                enterSpec = true
-            )
 
     val allowedPackages: Set<String>
         get() = targetPackageFilter
@@ -146,31 +163,15 @@ data class BaranSettings(
             .toSet()
 
     companion object {
-        const val DEFAULT_PRESET_WORK_ID = "preset_work_spec"
-        const val DEFAULT_PRESET_HELP_ID = "preset_help_nospec"
-        const val DEFAULT_PRESET_FORUM_ID = "preset_forum_nospec"
-        const val DEFAULT_REPLY_TEMPLATE = "Доброго времени, администрация работает по вашему обращению."
         const val DEFAULT_TARGET_PACKAGES = "com.grand.mobile, com.grandmobile, com.grand.rp"
-        val DEFAULT_REPLY_PRESETS = listOf(
-            ReplyPreset(
-                id = DEFAULT_PRESET_WORK_ID,
-                title = "Работаем + спек",
-                text = "Доброго времени, администрация работает по вашему обращению.",
-                enterSpec = true
-            ),
-            ReplyPreset(
-                id = DEFAULT_PRESET_HELP_ID,
-                title = "Слежу сейчас",
-                text = "Иду на помощь, начинаю слежку за ситуацией.",
-                enterSpec = true
-            ),
-            ReplyPreset(
-                id = DEFAULT_PRESET_FORUM_ID,
-                title = "На форум (без спека)",
-                text = "Обратитесь на форум с доказательствами нарушения. Приятной игры!",
-                enterSpec = false
-            )
+        const val DEFAULT_AUTOCLICK_DELAY_MS = 90
+        val LEGACY_DEFAULT_PRESET_IDS = setOf(
+            "preset_work_spec",
+            "preset_help_nospec",
+            "preset_forum_nospec"
         )
+        val DEFAULT_AUTOCLICK_CHAT_POINT = NormalizedPoint(x = 0.22f, y = 0.72f)
+        val DEFAULT_AUTOCLICK_INPUT_POINT = NormalizedPoint(x = 0.48f, y = 0.88f)
         val DEFAULT_DETECTION_ZONE = NormalizedRect(
             left = 0.03f,
             top = 0.56f,
@@ -181,17 +182,21 @@ data class BaranSettings(
             x = 0.04f,
             y = 0.04f,
             width = 0.56f,
-            height = 0.34f,
+            height = 0.32f,
             collapsed = false,
-            size = PanelSize.MEDIUM
+            size = PanelSize.MEDIUM,
+            scale = 1.0f,
+            locked = false
         )
         val DEFAULT_PANEL_2 = PanelPlacement(
             x = 0.64f,
-            y = 0.30f,
+            y = 0.26f,
             width = 0.33f,
             height = 0.38f,
             collapsed = false,
-            size = PanelSize.MEDIUM
+            size = PanelSize.MEDIUM,
+            scale = 1.0f,
+            locked = false
         )
     }
 }
@@ -202,7 +207,10 @@ data class SessionUiState(
     val panel2Visible: Boolean = false,
     val panel2ReportId: String? = null,
     val pendingCommand: String? = null,
+    val pendingQuickCommand: String? = null,
+    val pendingQuickCommandType: CommandType? = null,
     val chatInputActive: Boolean = false,
+    val chatPromptMessage: String? = null,
     val lastChatEventLabel: String = "Чат закрыт",
     val lastParseOutcome: ParseOutcome? = null,
     val commandLog: List<CommandEvent> = emptyList(),
@@ -211,31 +219,23 @@ data class SessionUiState(
     val accessibilityConnected: Boolean = false,
     val customKeyboardConnected: Boolean = false,
     val zoneSelectorActive: Boolean = false,
+    val autoClickSetupActive: Boolean = false,
     val lastForegroundPackage: String? = null,
     val lastScannedPreview: String? = null,
     val detectedChatNodeCount: Int = 0,
     val processedCount: Int = 0,
     val skippedCount: Int = 0,
     val duplicateBlockedCount: Int = 0,
+    val filteredBlockedCount: Int = 0,
     val settings: BaranSettings = BaranSettings()
 ) {
-    /**
-     * Current report shown in Panel 1 (active accepted report, or first pending item in queue).
-     */
     val primaryReport: ReportItem?
         get() = queue.firstOrNull { it.queueId == activeReportId }
             ?: queue.firstOrNull { it.status != ReportStatus.COMPLETED && it.status != ReportStatus.SKIPPED }
 
-    /**
-     * Pending reports waiting behind the active report.
-     */
     val pendingQueue: List<ReportItem>
         get() = queue.filter { it.status == ReportStatus.PENDING }
 
-    /**
-     * Strict ID isolation: Panel 2 ALWAYS binds to the active accepted report's own record.
-     * It never retains a stale ID from a previous report.
-     */
     val panel2Report: ReportItem?
         get() {
             if (!panel2Visible) return null
