@@ -4,7 +4,7 @@
     <string name="accessibility_service_label">Baran Tools — Помощник чата</string>
     <string name="ime_service_label">Baran Tools — Прозрачная клавиатура</string>
     <string name="ime_subtype_label">Прозрачная без кнопок (Grand Mobile)</string>
-    <string name="accessibility_service_description">Читает текст репортов в выбранной зоне экрана, определяет открытие поля ввода чата и вставляет команды администратора (/pm, /sp, /slap, /spawn) без ручного ввода ID.</string>
+    <string name="accessibility_service_description">Читает текст репортов в выбранной зоне экрана, определяет открытие поля ввода чата и вставляет команды администратора (/ans, /pm, /sp, /slap, /spawn) без ручного ввода ID.</string>
     <string name="notification_channel_service">Работа плавающих панелей</string>
     <string name="notification_channel_service_desc">Показывает статус активного помощника и быстрый доступ к управлению панелями</string>
     <string name="notification_channel_reports">Новые репорты</string>

@@ -4,8 +4,8 @@ import java.util.UUID
 
 enum class ReportStatus(val labelRu: String) {
     PENDING("Новый репорт"),
-    ACCEPTED_WAITING_ANS("Ждёт чат (/pm)"),
-    ANS_SENT_WAITING_CHAT_REOPEN("Откройте чат для /sp"),
+    ACCEPTED_WAITING_ANS("Ждёт чат (/ans)"),
+    ANS_SENT_WAITING_CHAT_REOPEN("Ответ отправлен • можно /sp"),
     SP_READY_CONFIRM("Ждёт чат (/sp)"),
     SP_SENT_QUICK_ACTIONS("В слежке"),
     COMPLETED("Завершён"),
@@ -19,7 +19,7 @@ enum class PanelSize(val labelRu: String, val scaleFactor: Float) {
 }
 
 enum class CommandType(val labelRu: String) {
-    ANS("/pm"),
+    ANS("/ans"),
     SP("/sp"),
     SPOFF("/spoff"),
     SLAP("/slap"),
@@ -90,6 +90,7 @@ data class QueuedCommand(
     val type: CommandType,
     val playerId: Int? = null,
     val nick: String? = null,
+    val reportId: String? = null,
     val openSpecForReportId: String? = null,
     val openSpecForPlayerId: Int? = null,
     val closeSpecAfter: Boolean = false,

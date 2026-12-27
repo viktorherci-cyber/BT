@@ -256,6 +256,7 @@ class BaranViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun followReport(queueId: String? = null) = engine.followReport(queueId)
+    fun enterSpecForReport(queueId: String? = null) = engine.enterSpecForReport(queueId)
     fun sendCustomReply(presetId: String, queueId: String? = null) {
         engine.sendCustomReply(presetId, queueId)
         if (!sessionState.value.chatInputActive) showMessage("Открой чат для отправки ответа")

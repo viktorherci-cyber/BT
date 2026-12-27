@@ -215,12 +215,17 @@ object ReportParser {
         return "$normNick|$playerId|$normText"
     }
 
+    const val DEFAULT_FOLLOW_ANS_TEXT = "Доброго времени, администрация работает по вашему обращению."
+
     fun buildPmCommand(playerId: Int, template: String): String {
         val cleanTemplate = template.trim()
         return if (cleanTemplate.isEmpty()) "" else "/pm $playerId $cleanTemplate"
     }
 
-    fun buildAnsCommand(playerId: Int, template: String): String = buildPmCommand(playerId, template)
+    fun buildAnsCommand(playerId: Int, template: String): String {
+        val cleanTemplate = template.trim()
+        return if (cleanTemplate.isEmpty()) "" else "/ans $playerId $cleanTemplate"
+    }
 
     fun buildSpCommand(playerId: Int): String = "/sp $playerId"
 

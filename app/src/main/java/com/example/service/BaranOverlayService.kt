@@ -547,10 +547,10 @@ class BaranOverlayService : Service() {
             textSizeSp = 10.5f, heightDp = 38
         ) {
             val report = engine.state.value.primaryReport ?: return@hudButton
-            if (report.status == ReportStatus.SP_SENT_QUICK_ACTIONS) {
-                engine.completeActiveReport(report.queueId)
-            } else {
-                engine.followReport(report.queueId)
+            when (report.status) {
+                ReportStatus.SP_SENT_QUICK_ACTIONS -> engine.completeActiveReport(report.queueId)
+                ReportStatus.ANS_SENT_WAITING_CHAT_REOPEN, ReportStatus.SP_READY_CONFIRM -> engine.enterSpecForReport(report.queueId)
+                else -> engine.followReport(report.queueId)
             }
         }
         val secondaryBtn = hudButton(
@@ -836,19 +836,30 @@ class BaranOverlayService : Service() {
                 holder.idText.text = "ID: ${report.playerId}"
                 holder.msgText.text = report.text
 
-                if (report.status == ReportStatus.SP_SENT_QUICK_ACTIONS) {
-                    holder.primaryBtn.text = "ЗАВЕРШИТЬ"
-                    holder.primaryBtn.background = roundedBg(OverlayColors.EMERALD_BG, OverlayColors.EMERALD_STROKE, 1, 8)
-                    holder.primaryBtn.setTextColor(Color.parseColor(OverlayColors.EMERALD_TEXT))
-                    holder.secondaryBtn.visibility = View.GONE
-                    renderOtherRepliesIfNeeded(holder, state.settings.replyPresets, showSection = false)
-                } else {
-                    holder.primaryBtn.text = "СЛЕДИТЬ"
-                    holder.primaryBtn.background = roundedBg(OverlayColors.EMERALD_SOLID, OverlayColors.EMERALD_STROKE, 1, 8)
-                    holder.primaryBtn.setTextColor(Color.parseColor(OverlayColors.ON_EMERALD))
-                    holder.secondaryBtn.text = "ПРОПУСТИТЬ"
-                    holder.secondaryBtn.visibility = View.VISIBLE
-                    renderOtherRepliesIfNeeded(holder, state.settings.replyPresets, showSection = true)
+                when (report.status) {
+                    ReportStatus.SP_SENT_QUICK_ACTIONS -> {
+                        holder.primaryBtn.text = "ЗАВЕРШИТЬ"
+                        holder.primaryBtn.background = roundedBg(OverlayColors.EMERALD_BG, OverlayColors.EMERALD_STROKE, 1, 8)
+                        holder.primaryBtn.setTextColor(Color.parseColor(OverlayColors.EMERALD_TEXT))
+                        holder.secondaryBtn.visibility = View.GONE
+                        renderOtherRepliesIfNeeded(holder, state.settings.replyPresets, showSection = false)
+                    }
+                    ReportStatus.ANS_SENT_WAITING_CHAT_REOPEN, ReportStatus.SP_READY_CONFIRM -> {
+                        holder.primaryBtn.text = "ЗАЙТИ В SPEC"
+                        holder.primaryBtn.background = roundedBg(OverlayColors.CYAN_BG, OverlayColors.CYAN_STROKE, 1, 8)
+                        holder.primaryBtn.setTextColor(Color.parseColor(OverlayColors.CYAN_TEXT))
+                        holder.secondaryBtn.text = "ПРОПУСТИТЬ"
+                        holder.secondaryBtn.visibility = View.VISIBLE
+                        renderOtherRepliesIfNeeded(holder, state.settings.replyPresets, showSection = false)
+                    }
+                    else -> {
+                        holder.primaryBtn.text = "СЛЕДИТЬ"
+                        holder.primaryBtn.background = roundedBg(OverlayColors.EMERALD_SOLID, OverlayColors.EMERALD_STROKE, 1, 8)
+                        holder.primaryBtn.setTextColor(Color.parseColor(OverlayColors.ON_EMERALD))
+                        holder.secondaryBtn.text = "ПРОПУСТИТЬ"
+                        holder.secondaryBtn.visibility = View.VISIBLE
+                        renderOtherRepliesIfNeeded(holder, state.settings.replyPresets, showSection = true)
+                    }
                 }
             }
         }

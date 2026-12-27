@@ -5,6 +5,7 @@ import android.accessibilityservice.GestureDescription
 import android.graphics.Path
 import android.graphics.Rect
 import android.hardware.display.DisplayManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -270,7 +271,68 @@ class BaranAccessibilityService : AccessibilityService() {
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, command)
         }
-        return editable.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        val setOk = editable.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        if (!setOk) return false
+
+        // Wait briefly for the game to accept the text, then submit via ACTION_IME_ENTER or Send button
+        mainHandler.postDelayed({
+            trySubmitVisibleChat()
+        }, 65L)
+        return true
+    }
+
+    /**
+     * Attempts to submit whatever command is currently inside the visible chat input box:
+     * 1. ACTION_IME_ENTER on API 30+ (Android's native IME Send/Enter action).
+     * 2. Clicking a visible Send/Отправить button next to the chat input if text remains.
+     */
+    fun trySubmitVisibleChat(): Boolean {
+        val root = rootInActiveWindow ?: return false
+        val pkg = root.packageName?.toString()?.lowercase() ?: return false
+        if (pkg == packageName.lowercase() || pkg == "com.android.systemui") return false
+
+        val editable = findEditableNode(root)
+        var submitted = false
+        if (editable != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            submitted = runCatching {
+                editable.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+            }.getOrDefault(false)
+        }
+
+        if (!submitted) {
+            submitted = findSendButtonNode(root)?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+        } else {
+            // Double-check shortly after: if the input still holds a slash command, click Send button too
+            mainHandler.postDelayed({
+                val freshRoot = rootInActiveWindow ?: return@postDelayed
+                val freshEditable = findEditableNode(freshRoot) ?: return@postDelayed
+                val currentText = freshEditable.text?.toString()?.trim().orEmpty()
+                if (currentText.startsWith("/")) {
+                    findSendButtonNode(freshRoot)?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                }
+            }, 85L)
+        }
+        return submitted
+    }
+
+    private fun findSendButtonNode(node: AccessibilityNodeInfo?, depth: Int = 0): AccessibilityNodeInfo? {
+        if (node == null || depth > 20) return null
+        if (node.isVisibleToUser && node.isClickable && !node.isEditable) {
+            val label = buildString {
+                node.text?.let { append(it.toString().lowercase()).append(' ') }
+                node.contentDescription?.let { append(it.toString().lowercase()).append(' ') }
+                node.viewIdResourceName?.let { append(it.lowercase()) }
+            }
+            if (SEND_BUTTON_HINTS.any { label.contains(it) }) {
+                return node
+            }
+        }
+        val count = node.childCount.coerceAtMost(80)
+        for (i in 0 until count) {
+            val found = findSendButtonNode(node.getChild(i), depth + 1)
+            if (found != null) return found
+        }
+        return null
     }
 
     private fun findEditableNode(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
@@ -344,6 +406,10 @@ class BaranAccessibilityService : AccessibilityService() {
     }
 
     companion object {
+        private val SEND_BUTTON_HINTS = listOf(
+            "отправить", "send", "submit", "enter", "btn_send", "chat_send", "iv_send", "img_send"
+        )
+
         @Volatile
         var instance: BaranAccessibilityService? = null
             private set

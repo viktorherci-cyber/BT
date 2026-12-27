@@ -69,7 +69,7 @@ class BaranToolsEngineTest {
     }
 
     @Test
-    fun followReport_alwaysSendsSpEvenWhenPresetsExist() {
+    fun followReport_sendsAnsFirst_thenEntersSpecOnSecondTap() {
         val sent = mutableListOf<String>()
         var autoClicks = 0
         val engine = BaranSessionEngine(
@@ -80,14 +80,34 @@ class BaranToolsEngineTest {
         engine.addReplyPreset("Иду", "Уже иду на помощь!", enterSpec = true)
         engine.ingestRawLine("Viktor_Baran[38]: помогите")
 
-        // Pressing СЛЕДИТЬ MUST send /sp 38 directly (NEVER /ans!)
+        // Step 1: Pressing СЛЕДИТЬ sends /ans greeting first (NOT /sp yet!)
         engine.followReport()
         assertTrue(sent.isEmpty())
         assertEquals("Открой чат", engine.state.value.chatPromptMessage)
         assertEquals(1, autoClicks)
 
+        // Chat opens -> /ans greeting is dispatched; status transitions to waiting for user to press "ЗАЙТИ В SPEC"
         engine.onChatInputOpened()
-        assertEquals(listOf("/sp 38"), sent)
+        assertEquals(
+            listOf("/ans 38 Доброго времени, администрация работает по вашему обращению."),
+            sent
+        )
+        assertEquals(ReportStatus.ANS_SENT_WAITING_CHAT_REOPEN, engine.state.value.primaryReport?.status)
+        assertFalse(engine.state.value.panel2Visible)
+        assertTrue(engine.state.value.commandQueue.isEmpty())
+
+        // Step 2: User closes chat and taps "ЗАЙТИ В SPEC" -> auto-clicker opens chat & sends /sp 38
+        engine.onChatInputClosed()
+        engine.enterSpecForReport()
+        assertEquals(2, autoClicks)
+        engine.onChatInputOpened()
+        assertEquals(
+            listOf(
+                "/ans 38 Доброго времени, администрация работает по вашему обращению.",
+                "/sp 38"
+            ),
+            sent
+        )
         assertTrue(engine.state.value.panel2Visible)
         assertEquals(38, engine.state.value.activeSpecPlayerId)
     }

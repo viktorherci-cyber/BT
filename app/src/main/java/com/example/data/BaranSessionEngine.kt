@@ -14,8 +14,9 @@ enum class SoundCue { NEW_REPORT, ACCEPT, SKIP, COMMAND, SUCCESS, ERROR }
  * - Always checks if chat is open before sending; if closed, prompts "Открой чат" and triggers auto-clicker
  * - Multi-step chains work automatically (e.g. ["/ans ID text", "/sp ID"] and ["/spoff", "/goto ID"])
  * - Clean separation:
- *   - СЛЕДИТЬ (`followReport`) -> ALWAYS sends `/sp <ID>` and opens Spec Actions panel
- *   - ДРУГИЕ ОТВЕТЫ (`sendCustomReply`) -> sends `/ans <ID> <preset.text>`, then auto-`/sp <ID>` ONLY if `preset.enterSpec == true`
+ *   - СЛЕДИТЬ (`followReport`) -> sends `/ans <ID> Доброго времени, администрация работает по вашему обращению.`, then shows «ЗАЙТИ В SPEC»
+ *   - ЗАЙТИ В SPEC (`enterSpecForReport`) -> opens chat and sends `/sp <ID>` and opens Spec Actions panel
+ *   - ДРУГИЕ ОТВЕТЫ (`sendCustomReply`) -> sends `/pm <ID> <preset.text>`, then auto-`/sp <ID>` ONLY if `preset.enterSpec == true`
  */
 class BaranSessionEngine(
     initialSettings: BaranSettings = BaranSettings(),
@@ -186,7 +187,7 @@ class BaranSessionEngine(
             }
 
             if (head.type == CommandType.ANS && head.playerId != null && head.completeReportId == null) {
-                val targetId = remaining.firstOrNull()?.openSpecForReportId ?: st.activeReportId
+                val targetId = head.reportId ?: remaining.firstOrNull()?.openSpecForReportId ?: st.activeReportId
                 if (targetId != null) {
                     updatedQueue = updatedQueue.map {
                         if (it.queueId == targetId) {
@@ -242,7 +243,11 @@ class BaranSessionEngine(
                 commandQueue = remaining,
                 pendingCommand = nextCmd,
                 chatPromptMessage = if (nextCmd != null) "Открой чат — далее: $nextCmd" else null,
-                lastChatEventLabel = if (nextCmd != null) "Отправлено ${head.command} • далее $nextCmd" else "Отправлено ${head.command}",
+                lastChatEventLabel = when {
+                    nextCmd != null -> "Отправлено ${head.command} • далее $nextCmd"
+                    head.type == CommandType.ANS && head.completeReportId == null -> "Ответ отправлен • нажмите «Зайти в Spec»"
+                    else -> "Отправлено ${head.command}"
+                },
                 processedCount = st.processedCount + processedInc,
                 commandLog = prependLog(
                     st.commandLog,
@@ -269,9 +274,53 @@ class BaranSessionEngine(
 
     /**
      * Button 1 on Panel 1: "СЛЕДИТЬ".
-     * ALWAYS sends `/sp <ID>` directly (NEVER gets confused with `/ans`) and opens Spec Actions!
+     * Step 1: Sends `/ans <ID> Доброго времени, администрация работает по вашему обращению.`
+     * After sending, the button turns into "ЗАЙТИ В SPEC" (`enterSpecForReport`).
      */
     fun followReport(queueId: String? = null) {
+        val current = _state.value
+        val target = (if (queueId != null) current.queue.firstOrNull { it.queueId == queueId } else current.primaryReport)
+            ?: return
+        if (target.status == ReportStatus.COMPLETED || target.status == ReportStatus.SKIPPED) return
+
+        // If greeting was already sent (or already waiting for /sp), tapping enters spec
+        if (target.status == ReportStatus.ANS_SENT_WAITING_CHAT_REOPEN || target.status == ReportStatus.SP_READY_CONFIRM) {
+            enterSpecForReport(target.queueId)
+            return
+        }
+
+        val ansCmd = ReportParser.buildAnsCommand(target.playerId, ReportParser.DEFAULT_FOLLOW_ANS_TEXT)
+        _state.update { st ->
+            st.copy(
+                activeReportId = target.queueId,
+                queue = st.queue.map {
+                    if (it.queueId == target.queueId) {
+                        it.copy(
+                            status = if (st.chatInputActive) ReportStatus.ANS_SENT_WAITING_CHAT_REOPEN else ReportStatus.ACCEPTED_WAITING_ANS,
+                            lastCommand = ansCmd
+                        )
+                    } else it
+                }
+            )
+        }
+        enqueueCommands(
+            listOf(
+                QueuedCommand(
+                    command = ansCmd,
+                    type = CommandType.ANS,
+                    playerId = target.playerId,
+                    nick = target.nick,
+                    reportId = target.queueId
+                )
+            )
+        )
+    }
+
+    /**
+     * Step 2 button on Panel 1: "ЗАЙТИ В SPEC" (appears where "СЛЕДИТЬ" was after /ans is sent).
+     * Auto-clicker opens chat and sends `/sp <ID>`, then opens Spec Actions panel.
+     */
+    fun enterSpecForReport(queueId: String? = null) {
         val current = _state.value
         val target = (if (queueId != null) current.queue.firstOrNull { it.queueId == queueId } else current.primaryReport)
             ?: return
@@ -283,7 +332,10 @@ class BaranSessionEngine(
                 activeReportId = target.queueId,
                 queue = st.queue.map {
                     if (it.queueId == target.queueId) {
-                        it.copy(status = if (st.chatInputActive) ReportStatus.SP_SENT_QUICK_ACTIONS else ReportStatus.SP_READY_CONFIRM, lastCommand = spCmd)
+                        it.copy(
+                            status = if (st.chatInputActive) ReportStatus.SP_SENT_QUICK_ACTIONS else ReportStatus.SP_READY_CONFIRM,
+                            lastCommand = spCmd
+                        )
                     } else it
                 }
             )
@@ -295,6 +347,7 @@ class BaranSessionEngine(
                     type = CommandType.SP,
                     playerId = target.playerId,
                     nick = target.nick,
+                    reportId = target.queueId,
                     openSpecForReportId = target.queueId,
                     openSpecForPlayerId = target.playerId
                 )
@@ -338,6 +391,7 @@ class BaranSessionEngine(
                 type = CommandType.ANS,
                 playerId = target.playerId,
                 nick = target.nick,
+                reportId = target.queueId,
                 completeReportId = if (!preset.enterSpec) target.queueId else null
             )
         )
